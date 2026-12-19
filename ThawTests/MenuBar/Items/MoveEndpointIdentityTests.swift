@@ -202,4 +202,84 @@ struct MoveEndpointIdentityTests {
             controlDividerX: 1400
         ) == .otherDisplay(left))
     }
+
+    @Test("Notch-occluded off-screen item inside selected display menu bar lane classifies as parked")
+    func notchOccludedItemInSelectedDisplayClassifiesAsParked() {
+        let builtin: CGDirectDisplayID = 1
+        let external: CGDirectDisplayID = 3
+        let displays = [
+            MenuBarItemManager.MoveDisplayGeometry(
+                id: external,
+                bounds: CGRect(x: 0, y: 0, width: 3008, height: 1692)
+            ),
+            MenuBarItemManager.MoveDisplayGeometry(
+                id: builtin,
+                bounds: CGRect(x: 2552, y: 1692, width: 1710, height: 1112)
+            ),
+        ]
+        // Visible item swallowed behind the notch on display 1, right of dividerX=3050.
+        let swallowed = CGRect(x: 3083, y: 1692, width: 171, height: 43)
+
+        #expect(MenuBarItemManager.moveEndpointDisposition(
+            bounds: swallowed,
+            isOnScreen: false,
+            selectedDisplayID: builtin,
+            displays: displays,
+            parkedLaneYRange: 1692 ... 1735,
+            controlDividerX: 3050
+        ) == .parked)
+    }
+
+    @Test("Post-press teleport release accepts dragged off-corner source when target remains valid")
+    func postPressReleaseIgnoresDraggedSourceGeometry() {
+        let builtin: CGDirectDisplayID = 1
+        let external: CGDirectDisplayID = 3
+        let displays = [
+            MenuBarItemManager.MoveDisplayGeometry(
+                id: external,
+                bounds: CGRect(x: 0, y: 0, width: 3008, height: 1692)
+            ),
+            MenuBarItemManager.MoveDisplayGeometry(
+                id: builtin,
+                bounds: CGRect(x: 2552, y: 1692, width: 1710, height: 1112)
+            ),
+        ]
+        // Source dragged to clamped bottom-right corner of display 1 after (20000,20000) press.
+        let draggedOnDisplay1 = MenuBarItemManager.moveEndpointDisposition(
+            bounds: CGRect(x: 4261, y: 2803, width: 193, height: 43),
+            isOnScreen: true,
+            selectedDisplayID: builtin,
+            displays: displays,
+            parkedLaneYRange: 1692 ... 1735,
+            controlDividerX: 3346
+        )
+        // Source dragged to clamped bottom-right corner of display 3 (spills onto display 1).
+        let draggedOnDisplay3 = MenuBarItemManager.moveEndpointDisposition(
+            bounds: CGRect(x: 3007, y: 1690, width: 213, height: 24),
+            isOnScreen: true,
+            selectedDisplayID: external,
+            displays: displays,
+            parkedLaneYRange: 0 ... 24,
+            controlDividerX: 2039
+        )
+        #expect(draggedOnDisplay1 == .invalid)
+        #expect(draggedOnDisplay3 == .otherDisplay(builtin))
+
+        #expect(MenuBarItemManager.releaseEndpointDispositionsAreValid(
+            source: draggedOnDisplay1,
+            target: .selectedDisplay
+        ))
+        #expect(MenuBarItemManager.releaseEndpointDispositionsAreValid(
+            source: draggedOnDisplay3,
+            target: .parked
+        ))
+        #expect(!MenuBarItemManager.releaseEndpointDispositionsAreValid(
+            source: .selectedDisplay,
+            target: .otherDisplay(builtin)
+        ))
+        #expect(!MenuBarItemManager.releaseEndpointDispositionsAreValid(
+            source: .selectedDisplay,
+            target: .invalid
+        ))
+    }
 }

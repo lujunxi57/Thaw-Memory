@@ -48,6 +48,7 @@ func debouncedNotificationTask(
 func observedValues<Value: Sendable>(
     _ value: @escaping @MainActor () -> Value
 ) -> AsyncStream<Value> {
+    #if compiler(>=6.2)
     if #available(macOS 26.0, *) {
         let changes = Observations { value() }
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
@@ -57,9 +58,11 @@ func observedValues<Value: Sendable>(
             continuation.onTermination = { _ in task.cancel() }
         }
     }
+    #endif
     return trackedValues(value)
 }
 
+#if compiler(>=6.2)
 @available(macOS 26.0, *)
 @MainActor
 private func forward<Value: Sendable>(
@@ -71,6 +74,7 @@ private func forward<Value: Sendable>(
     }
     continuation.finish()
 }
+#endif
 
 /// The withObservationTracking stream observedValues uses before macOS 26.
 @MainActor
@@ -169,9 +173,15 @@ nonisolated extension Task where Failure == any Error {
         @_inheritActorContext @_implicitSelfCapture
         operation: @escaping @Sendable () async throws -> Success
     ) {
+        #if compiler(>=6.2)
         self.init(name: name, priority: priority) {
             try await Task.withTimeout(timeout, tolerance: tolerance, clock: clock, operation: operation)
         }
+        #else
+        self.init(priority: priority) {
+            try await Task.withTimeout(timeout, tolerance: tolerance, clock: clock, operation: operation)
+        }
+        #endif
     }
 
     /// Runs the given throwing operation asynchronously as part of a
@@ -197,8 +207,14 @@ nonisolated extension Task where Failure == any Error {
         priority: TaskPriority? = nil,
         operation: @escaping @Sendable () async throws -> Success
     ) -> Task<Success, Failure> {
+        #if compiler(>=6.2)
         detached(name: name, priority: priority) {
             try await withTimeout(timeout, tolerance: tolerance, clock: clock, operation: operation)
         }
+        #else
+        detached(priority: priority) {
+            try await withTimeout(timeout, tolerance: tolerance, clock: clock, operation: operation)
+        }
+        #endif
     }
 }

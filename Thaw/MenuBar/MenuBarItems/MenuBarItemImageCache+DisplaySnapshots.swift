@@ -49,6 +49,164 @@ extension MenuBarItemImageCache {
         storeImages(for: screen.displayID, capturedTags: items.map(\.tag))
     }
 
+    /// Restores icons for items a display's notch swallowed.
+    ///
+    /// Those items have no window on that display, so `recaptureSection` can
+    /// never capture them there. Copies the first match from another display's
+    /// snapshot into `images` so the Thaw Bar paints a real icon instead of
+    /// falling back to a blank app icon.
+    @MainActor
+    @discardableResult
+    func restoreSwallowedItemImages(
+        _ tags: [MenuBarItemTag],
+        excluding displayID: CGDirectDisplayID
+    ) -> Int {
+        guard !tags.isEmpty else { return 0 }
+        var restored = 0
+        for tag in tags {
+            guard Self.image(for: tag, in: images) == nil else { continue }
+            for (candidateDisplayID, store) in imagesByDisplay where candidateDisplayID != displayID {
+                guard let image = Self.image(for: tag, in: store) else { continue }
+                images[tag] = image
+                updateAccessOrder(for: tag)
+                restored += 1
+                break
+            }
+        }
+        if restored > 0 {
+            MenuBarItemImageCache.diagLog.notice(
+                "restoreSwallowedItemImages: restored \(restored)/\(tags.count) icon(s) for display \(displayID)"
+            )
+        }
+        return restored
+    }
+
+    /// Which display currently renders each swallowed item's window.
+    ///
+    /// Pure, so the grouping is testable: an item whose window has no live
+    /// bounds, or that no display renders, is left out.
+    static nonisolated func swallowedCapturePlan(
+        items: [MenuBarItem],
+        liveBounds: [CGWindowID: CGRect],
+        displayFrames: [CGDirectDisplayID: CGRect]
+    ) -> [CGDirectDisplayID: [MenuBarItem]] {
+        var plan = [CGDirectDisplayID: [MenuBarItem]]()
+        for item in items {
+            guard let bounds = liveBounds[item.windowID] else { continue }
+            guard let displayID = displayFrames.first(where: { $0.value.intersects(bounds) })?.key else {
+                continue
+            }
+            plan[displayID, default: []].append(item)
+        }
+        return plan
+    }
+
+    /// Recaptures the icons of items a display's notch swallowed, live, from
+    /// the display that still renders them.
+    ///
+    /// Those items have no window on the notched display, so nothing there can
+    /// refresh them and the stored icon ages. Returns how many were recaptured.
+    @MainActor
+    @discardableResult
+    func recaptureSwallowedItemImages(
+        _ items: [MenuBarItem],
+        excluding displayID: CGDirectDisplayID
+    ) async -> Int {
+        guard !items.isEmpty else { return 0 }
+        let screens = NSScreen.screens.filter { $0.displayID != displayID }
+        guard !screens.isEmpty else { return 0 }
+
+        let displayFrames = Dictionary(
+            uniqueKeysWithValues: screens.map { ($0.displayID, CGDisplayBounds($0.displayID)) }
+        )
+
+        var liveBounds = [CGWindowID: CGRect]()
+        for item in items {
+            if let bounds = Bridging.getWindowBounds(for: item.windowID) {
+                liveBounds[item.windowID] = bounds
+            }
+        }
+        var plan = Self.swallowedCapturePlan(
+            items: items,
+            liveBounds: liveBounds,
+            displayFrames: displayFrames
+        )
+        var tagOverrides = [CGWindowID: MenuBarItemTag]()
+
+        // If any swallowed item's cached windowID belongs to `displayID` or was
+        // recycled, resolve its live on-screen copy from another display.
+        let plannedWindowIDs = Set(plan.values.flatMap { $0.map(\.windowID) })
+        let unresolved = items.filter { !plannedWindowIDs.contains($0.windowID) }
+        if !unresolved.isEmpty {
+            let orderedScreens = screens.sorted { lhs, rhs in
+                if lhs.displayID == CGMainDisplayID() { return true }
+                if rhs.displayID == CGMainDisplayID() { return false }
+                return lhs.displayID < rhs.displayID
+            }
+            var otherDisplayItems = [CGDirectDisplayID: [MenuBarItem]]()
+            for screen in orderedScreens {
+                otherDisplayItems[screen.displayID] = await MenuBarItem.getMenuBarItems(
+                    on: screen.displayID,
+                    option: .onScreen
+                )
+            }
+            for item in unresolved {
+                for screen in orderedScreens {
+                    let candidates = otherDisplayItems[screen.displayID] ?? []
+                    if let liveCopy = LayoutSolver.crossDisplayMatch(for: item, in: candidates) {
+                        plan[screen.displayID, default: []].append(liveCopy)
+                        tagOverrides[liveCopy.windowID] = item.tag
+                        break
+                    }
+                }
+            }
+        }
+
+        guard !plan.isEmpty else {
+            let diag = items.map { item in
+                let b = liveBounds[item.windowID].map { "\($0)" } ?? "nil"
+                return "\(item.uniqueIdentifier)(wid=\(item.windowID),bounds=\(b))"
+            }.joined(separator: ", ")
+            MenuBarItemImageCache.diagLog.warning(
+                "recaptureSwallowedItemImages: none of \(items.count) item(s) render on other displays \(displayFrames): \(diag)"
+            )
+            return 0
+        }
+
+        var captured = 0
+        await withCapturePermit {
+            for (sourceID, group) in plan {
+                guard let screen = screens.first(where: { $0.displayID == sourceID }) else { continue }
+                await refreshImages(
+                    of: group,
+                    scale: screen.backingScaleFactor,
+                    viaSCK: true,
+                    tagOverrides: tagOverrides
+                )
+                captured += group.count
+            }
+        }
+        guard !Task.isCancelled else { return captured }
+
+        // Refresh the source display's snapshot too, without claiming it as the
+        // last capture display: the bar's own tint still belongs to displayID.
+        for (sourceID, group) in plan {
+            var snapshot = imagesByDisplay[sourceID] ?? [:]
+            for item in group {
+                let tag = tagOverrides[item.windowID] ?? item.tag
+                if let image = Self.image(for: tag, in: images) {
+                    snapshot[tag] = image
+                }
+            }
+            imagesByDisplay[sourceID] = snapshot
+        }
+
+        MenuBarItemImageCache.diagLog.notice(
+            "recaptureSwallowedItemImages: refreshed \(captured)/\(items.count) icon(s) from other displays"
+        )
+        return captured
+    }
+
     /// Waits for, then claims, the live-refresh offscreen slot for section.
     @MainActor
     private func awaitOffscreenRefreshSlot(for section: MenuBarSection.Name) async {

@@ -436,13 +436,16 @@ extension MenuBarItemManager {
                     )
                 }
 
-                // The press can reflow the target edge.
+                // The press can reflow the target edge. Validate only the
+                // destination target here: on macOS 15, the off-screen press at
+                // (20000, 20000) moves the dragged source window to the clamped
+                // bottom-right corner of the display, outside the menu bar lane.
                 let releaseEndpoints = try await resolveCurrentMoveEndpoints(
                     source: item,
                     destination: destination.targetItem,
                     on: displayID
                 )
-                _ = try validateMoveEndpointGeometry(
+                try validateMoveTargetGeometry(
                     item: releaseEndpoints.source,
                     target: releaseEndpoints.target,
                     snapshot: releaseEndpoints.snapshot,

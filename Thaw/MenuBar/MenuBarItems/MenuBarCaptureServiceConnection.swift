@@ -178,6 +178,7 @@ extension MenuBarCaptureService {
 
 extension MenuBarCaptureService {
     private final nonisolated class Session: Sendable {
+        #if compiler(>=6.2)
         private final nonisolated class Storage: @unchecked Sendable {
             private struct Slot {
                 var session: XPCSession?
@@ -253,18 +254,22 @@ extension MenuBarCaptureService {
         }
 
         private let storage: OSAllocatedUnfairLock<Storage>
+        private let diagLog: DiagLog
+        #endif
         /// Stands in for XPCSession before macOS 26, which can't require a same-team peer.
         private let legacyConnection: LegacyXPCConnection
-        private let diagLog: DiagLog
 
         init(
             queue: DispatchQueue,
             diagLog: DiagLog,
             onInvalidate: @escaping @Sendable () -> Void
         ) {
+            #if compiler(>=6.2)
             self.storage = OSAllocatedUnfairLock(
                 initialState: Storage(queue: queue, diagLog: diagLog, onInvalidate: onInvalidate)
             )
+            self.diagLog = diagLog
+            #endif
             self.legacyConnection = LegacyXPCConnection(
                 serviceName: MenuBarCaptureService.name,
                 queue: queue,
@@ -272,7 +277,6 @@ extension MenuBarCaptureService {
                 diagLog: diagLog,
                 onInvalidate: onInvalidate
             )
-            self.diagLog = diagLog
         }
 
         deinit {
@@ -280,11 +284,14 @@ extension MenuBarCaptureService {
         }
 
         func cancel(reason: String) {
+            #if compiler(>=6.2)
             storage.withLock { $0.cancel(reason: reason) }
+            #endif
             legacyConnection.cancel()
         }
 
         func sendAsync(request: Request) async -> Response? {
+            #if compiler(>=6.2)
             guard #available(macOS 26.0, *) else {
                 return await legacyConnection.send(request, as: Response.self)
             }
@@ -307,6 +314,9 @@ extension MenuBarCaptureService {
                     diagLog.error("Capture XPC session send failed: \(error)")
                 }
             )
+            #else
+            await legacyConnection.send(request, as: Response.self)
+            #endif
         }
     }
 }

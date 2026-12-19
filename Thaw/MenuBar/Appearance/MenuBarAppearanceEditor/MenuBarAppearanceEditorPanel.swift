@@ -38,7 +38,6 @@ final class MenuBarAppearanceEditorPanel: NSObject, NSPopoverDelegate {
     /// Anchors the popover to the top of the screen.
     private let anchorWindow = PopoverAnchorWindow()
 
-    @MainActor
     deinit {
         appearanceConfigurationObservationTask?.cancel()
     }
@@ -163,7 +162,6 @@ private final class MenuBarAppearanceEditorHostingController: NSHostingControlle
         fatalError("init(coder:) has not been implemented")
     }
 
-    @MainActor
     deinit {
         appearanceConfigurationObservationTask?.cancel()
     }

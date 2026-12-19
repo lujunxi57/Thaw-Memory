@@ -39,7 +39,9 @@ nonisolated enum MaintenanceTools {
 
     /// Quits Control Center and deletes its user preference plists so menu bar
     /// item order/visibility can be rebuilt from a clean Control Center state.
+    #if compiler(>=6.2)
     @concurrent
+    #endif
     static func resetControlCenterPreferences() async throws {
         // Best-effort: Control Center may not be running.
         try? await run(path: "/usr/bin/killall", arguments: ["ControlCenter"])
@@ -71,7 +73,9 @@ nonisolated enum MaintenanceTools {
     ///
     /// cfprefsd is restarted *before* the delete: it caches other processes'
     /// domains, and would otherwise flush its stale copy back over the removal.
+    #if compiler(>=6.2)
     @concurrent
+    #endif
     static func resetMenuBarLayoutPositions() async throws {
         // Best-effort: neither process is guaranteed to be running.
         try? await run(path: "/usr/bin/killall", arguments: [menuBarHostingProcessName])
@@ -116,14 +120,18 @@ nonisolated enum MaintenanceTools {
 
     /// Resets Accessibility and Screen Recording TCC decisions for Thaw so the
     /// user can re-grant them on the next launch.
+    #if compiler(>=6.2)
     @concurrent
+    #endif
     static func resetAppPermissions() async throws {
         let bundleID = Constants.bundleIdentifier
         try await run(path: "/usr/bin/tccutil", arguments: ["reset", "Accessibility", bundleID])
         try await run(path: "/usr/bin/tccutil", arguments: ["reset", "ScreenCapture", bundleID])
     }
 
+    #if compiler(>=6.2)
     @concurrent
+    #endif
     private static func run(path: String, arguments: [String]) async throws {
         let result = try await Subprocess.run(
             .path(FilePath(path)),
@@ -133,7 +141,7 @@ nonisolated enum MaintenanceTools {
         )
         let exitStatus: Int32 = switch result.terminationStatus {
         case let .exited(code): code
-        case let .signaled(code): code
+        case let .unhandledException(code): code
         }
         guard result.terminationStatus.isSuccess else {
             let detail = [result.standardOutput, result.standardError]

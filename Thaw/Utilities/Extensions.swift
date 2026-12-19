@@ -87,7 +87,7 @@ nonisolated extension CGImage {
                 bitsPerComponent: 8,
                 bytesPerRow: width * 4,
                 space: colorSpace,
-                bitmapInfo: CGBitmapInfo(alpha: .premultipliedFirst, byteOrder: .order32Little)
+                bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
             ) else {
                 return nil
             }
@@ -205,7 +205,7 @@ nonisolated extension CGImage {
                 bitsPerComponent: 8,
                 bytesPerRow: width * 4,
                 space: colorSpace,
-                bitmapInfo: CGBitmapInfo(alpha: .premultipliedFirst, byteOrder: .order32Little)
+                bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
             ) else {
                 return false
             }
@@ -342,7 +342,7 @@ nonisolated extension CGImage {
                     bitsPerComponent: 8,
                     bytesPerRow: 0,
                     space: CGColorSpaceCreateDeviceGray(),
-                    bitmapInfo: CGBitmapInfo(alpha: .alphaOnly)
+                    bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
                 ),
                 let data = cgContext.data
             else {

@@ -161,6 +161,7 @@ nonisolated extension Defaults {
 
         // MARK: Display Settings
 
+        static let adaptiveBarPresentation = false
         static let displayIceBarConfigurations: [String: DisplayIceBarConfiguration] = [:]
         static let globalDisplayConfiguration: DisplayIceBarConfiguration = .defaultConfiguration
         static let confirmSpacingRelaunch = true
@@ -189,6 +190,7 @@ nonisolated extension Defaults {
         case showIceIcon = "ShowIceIcon"
         case iceIcon = "IceIcon"
         case customIceIconIsTemplate = "CustomIceIconIsTemplate"
+        case adaptiveBarPresentation = "AdaptiveBarPresentation"
         case useIceBar = "UseIceBar"
         case useIceBarOnlyOnNotchedDisplay = "UseIceBarOnlyOnNotchedDisplay"
         case iceBarLocation = "IceBarLocation"

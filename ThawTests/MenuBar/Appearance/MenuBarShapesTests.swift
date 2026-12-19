@@ -348,6 +348,7 @@ struct MenuBarShapesTests {
     @MainActor
     @Suite("MenuBarGlassStyle")
     struct MenuBarGlassStyleTests {
+        #if compiler(>=6.2)
         @Test("Each style maps to the matching AppKit glass style")
         @available(macOS 26.0, *)
         func nsGlassStyleMapping() {
@@ -360,6 +361,7 @@ struct MenuBarShapesTests {
         func nsGlassStyleMappingIsInjective() {
             #expect(MenuBarGlassStyle.regular.nsGlassStyle != MenuBarGlassStyle.clear.nsGlassStyle)
         }
+        #endif
 
         @Test("Each style has its own label")
         func localizedLabels() {

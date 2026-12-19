@@ -598,7 +598,14 @@ extension MenuBarItemManager {
     }
 
     /// Whether any menu bar item currently has a menu open.
-    func isAnyMenuBarItemMenuOpen() async -> Bool {
+    ///
+    /// `excludingItemWindowIDs` lists windows already known to be menu bar
+    /// items themselves. A freshly created status item window is menu-related
+    /// and untitled, so without this it is indistinguishable from a just-opened
+    /// menu and blocks the very apply that would re-home it.
+    func isAnyMenuBarItemMenuOpen(
+        excludingItemWindowIDs: Set<CGWindowID> = []
+    ) async -> Bool {
         let cacheFreshness: Duration = .milliseconds(250)
 
         if let cachedAt = menuOpenCheckCachedAt,
@@ -617,9 +624,23 @@ extension MenuBarItemManager {
         let cachedItems = itemCache.managedItems.filter(\.isOnScreen)
         let controlCenterBundleID = MenuBarItemTag.Namespace.controlCenter.description
 
+        // A window that is itself a menu bar item can never be an open menu.
+        // The menu bar window list covers the copies macOS renders on every
+        // display; the cache and the caller's snapshot only know the active
+        // menu bar display's, which left the other screens' copies looking
+        // like freshly opened menus.
+        let knownItemWindowIDs = Self.menuOpenExclusionSet(
+            callerWindowIDs: excludingItemWindowIDs,
+            cachedWindowIDs: Set(itemCache.managedItems.map(\.windowID)),
+            menuBarWindowIDs: Bridging.getMenuBarWindowList(option: .itemsOnly)
+        )
+
         let task = Task.detached(priority: .utility) { () -> [MenuWindowCandidate] in
             let windows = WindowInfo.createWindows(option: .onScreen)
             let potentialMenuWindows = windows.filter { window in
+                guard !knownItemWindowIDs.contains(window.windowID) else {
+                    return false
+                }
                 guard window.isMenuRelated, window.title?.isEmpty ?? true else {
                     return false
                 }
@@ -730,14 +751,37 @@ extension MenuBarItemManager {
         return result
     }
 
+    /// The windows the open-menu probe must never treat as a menu.
+    static nonisolated func menuOpenExclusionSet(
+        callerWindowIDs: Set<CGWindowID>,
+        cachedWindowIDs: Set<CGWindowID>,
+        menuBarWindowIDs: [CGWindowID]
+    ) -> Set<CGWindowID> {
+        callerWindowIDs.union(cachedWindowIDs).union(menuBarWindowIDs)
+    }
+
     /// Updates first-seen tracking and returns whether any candidate is fresh
     /// enough, or under the pointer, to be a real open menu.
     private func applyMenuWindowPersistenceFilter(to candidates: [MenuWindowCandidate]) -> Bool {
+        // Bound the map by last sighting, never by "was it enumerated this
+        // time": a probe that skips a display's items must not restart those
+        // windows' 30 s freshness timer, or every automatic move stays blocked.
+        let now = ContinuousClock.now
+        let candidateIDs = Set(candidates.map(\.windowID))
+        menuWindowLastSeen = menuWindowLastSeen.filter {
+            candidateIDs.contains($0.key)
+                || $0.value.duration(to: now) <= MenuBarItemManager.menuWindowFirstSeenRetention
+        }
+        for windowID in candidateIDs {
+            menuWindowLastSeen[windowID] = now
+        }
+        let retainedFirstSeen = menuWindowFirstSeen.filter { menuWindowLastSeen[$0.key] != nil }
+
         let outcome = MenuBarItemManager.classifyMenuWindowCandidates(
             candidates: candidates,
             pointerLocation: CGEvent(source: nil)?.location,
-            firstSeen: menuWindowFirstSeen,
-            now: .now,
+            firstSeen: retainedFirstSeen,
+            now: now,
             isFirstProbe: !hasSeededMenuWindowProbe,
             threshold: MenuBarItemManager.menuWindowPersistenceThreshold,
             displayBounds: NSScreen.screens.map { CGDisplayBounds($0.displayID) }
@@ -767,18 +811,24 @@ extension MenuBarItemManager {
         now: ContinuousClock.Instant,
         isFirstProbe: Bool,
         threshold: Duration,
-        displayBounds: [CGRect] = []
+        displayBounds: [CGRect] = [],
+        excludedWindowIDs: Set<CGWindowID> = []
     ) -> (
         isMenuOpen: Bool,
         updatedFirstSeen: [CGWindowID: ContinuousClock.Instant],
         ignoredPersistentWindowIDs: Set<CGWindowID>
     ) {
-        let matchedWindowIDs = Set(candidates.map(\.windowID))
-        var updatedFirstSeen = firstSeen.filter { matchedWindowIDs.contains($0.key) }
+        // Callers bound the map themselves (see applyMenuWindowPersistenceFilter).
+        // Pruning here restarted the freshness timer of any window a probe
+        // happened not to enumerate, which kept every automatic move blocked.
+        var updatedFirstSeen = firstSeen
         let firstSeenForNewWindows = isFirstProbe ? now - threshold : now
         var isMenuOpen = false
         var ignored = Set<CGWindowID>()
         for candidate in candidates {
+            guard !excludedWindowIDs.contains(candidate.windowID) else {
+                continue
+            }
             let firstSeenAt: ContinuousClock.Instant
             if let existing = updatedFirstSeen[candidate.windowID] {
                 firstSeenAt = existing

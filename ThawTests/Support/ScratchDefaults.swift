@@ -108,10 +108,11 @@ func withScratchDefaults<Result>(
 /// the mutex is non-recursive: nesting a withScratchDefaults
 /// call inside body deadlocks. It is also independent of the synchronous
 /// variant's lock, so async and sync callers do not exclude each other.
+@MainActor
 @discardableResult
 func withScratchDefaults<Result>(
     sourceLocation: SourceLocation = #_sourceLocation,
-    _ body: (UserDefaults) async throws -> Result
+    _ body: @MainActor (UserDefaults) async throws -> Result
 ) async throws -> Result {
     let suiteName = "com.stonerl.ThawTests.\(UUID().uuidString)"
     let suite = try #require(

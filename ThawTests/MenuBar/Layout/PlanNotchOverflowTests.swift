@@ -429,6 +429,84 @@ struct PlanNotchOverflowTests {
         #expect(result.updatedSectionMap["a"] == "hidden")
     }
 
+    // MARK: - Notch-swallowed visible items
+
+    @Test("Visible items with no window on the display are swallowed")
+    func visibleItemsMissingFromDisplayAreSwallowed() {
+        let visible = [
+            MenuBarItem.fixture(tag: .appItem(bundleID: "com.a", title: "Item-0"), windowID: 10),
+            // Two different apps never share a PID; the cross-display fallback
+            // keys on it.
+            MenuBarItem.fixture(
+                tag: .appItem(bundleID: "com.b", title: "Item-0"),
+                windowID: 11,
+                sourcePID: 4321,
+                ownerPID: 4321
+            ),
+        ]
+        // macOS renders only the first one on this display, under a different window ID.
+        let onDisplay = [
+            MenuBarItem.fixture(tag: .appItem(bundleID: "com.a", title: "Item-0"), windowID: 900),
+        ]
+
+        let swallowed = LayoutSolver.notchSwallowedVisibleItems(
+            visible: visible,
+            onDisplay: onDisplay
+        )
+
+        #expect(swallowed.map(\.uniqueIdentifier) == ["com.b:Item-0"])
+    }
+
+    @Test("Nothing is swallowed when every visible item renders on the display")
+    func nothingIsSwallowedWhenEveryItemRenders() {
+        let visible = [
+            MenuBarItem.fixture(tag: .appItem(bundleID: "com.a", title: "Item-0"), windowID: 10),
+        ]
+        let onDisplay = [
+            MenuBarItem.fixture(tag: .appItem(bundleID: "com.a", title: "Item-0"), windowID: 900),
+        ]
+
+        #expect(
+            LayoutSolver.notchSwallowedVisibleItems(visible: visible, onDisplay: onDisplay).isEmpty
+        )
+    }
+
+    @Test("Control items are never reported as swallowed")
+    func controlItemsAreNeverSwallowed() {
+        let visible = [
+            MenuBarItem.fixture(tag: .visibleControlItem, windowID: 10, sourcePID: nil),
+        ]
+
+        #expect(
+            LayoutSolver.notchSwallowedVisibleItems(visible: visible, onDisplay: []).isEmpty
+        )
+    }
+
+    @Test("An empty visible section swallows nothing")
+    func emptyVisibleSectionSwallowsNothing() {
+        #expect(LayoutSolver.notchSwallowedVisibleItems(visible: [], onDisplay: []).isEmpty)
+    }
+
+    @Test("Same-title siblings are matched by instance index")
+    func sameTitleSiblingsAreMatchedByInstanceIndex() {
+        let visible = [
+            MenuBarItem.fixture(
+                tag: .appItem(bundleID: "com.a", title: "Item-0", instanceIndex: 1),
+                windowID: 10
+            ),
+        ]
+        let onDisplay = [
+            MenuBarItem.fixture(
+                tag: .appItem(bundleID: "com.a", title: "Item-0", instanceIndex: 0),
+                windowID: 900
+            ),
+        ]
+
+        #expect(
+            LayoutSolver.notchSwallowedVisibleItems(visible: visible, onDisplay: onDisplay).count == 1
+        )
+    }
+
     // MARK: - Display gate (shouldManageNotchOverflow)
 
     /// Such as a MacBook alone, or with the built-in set as main.

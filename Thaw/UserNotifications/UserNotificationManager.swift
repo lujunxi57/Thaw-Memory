@@ -24,10 +24,8 @@ final class UserNotificationManager: NSObject {
     }
 
     func requestAuthorization() {
-        Task {
-            do {
-                try await notificationCenter.requestAuthorization(options: [.badge, .alert, .sound])
-            } catch {
+        notificationCenter.requestAuthorization(options: [.badge, .alert, .sound]) { @Sendable [diagLog] _, error in
+            if let error {
                 diagLog.error("Failed to request notification authorization: \(error)")
             }
         }
@@ -81,28 +79,31 @@ extension UserNotificationManager {
 
 // MARK: UserNotificationManager: UNUserNotificationCenterDelegate
 
-extension UserNotificationManager: @MainActor UNUserNotificationCenterDelegate {
-    func userNotificationCenter(
+extension UserNotificationManager: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(
         _: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
-    ) {
-        defer {
-            completionHandler()
-        }
+        didReceive response: UNNotificationResponse
+    ) async {
+        await handleNotification(
+            identifier: response.notification.request.identifier,
+            actionIdentifier: response.actionIdentifier,
+            reportPath: response.notification.request.content.userInfo["reportPath"] as? String
+        )
+    }
 
+    private func handleNotification(identifier: String, actionIdentifier: String, reportPath: String?) {
         guard let appState else {
             return
         }
 
-        switch UserNotificationIdentifier(rawValue: response.notification.request.identifier) {
+        switch UserNotificationIdentifier(rawValue: identifier) {
         case .updateCheck:
-            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else {
+            guard actionIdentifier == UNNotificationDefaultActionIdentifier else {
                 break
             }
             appState.updatesManager.checkForUpdates()
         case .triggerFired:
-            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else {
+            guard actionIdentifier == UNNotificationDefaultActionIdentifier else {
                 break
             }
             // Tapping a trigger notification opens Settings to the Triggers pane.
@@ -112,10 +113,9 @@ extension UserNotificationManager: @MainActor UNUserNotificationCenterDelegate {
             // Pure feedback banner; tapping it carries no action.
             break
         case .moveFailed:
-            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else {
+            guard actionIdentifier == UNNotificationDefaultActionIdentifier else {
                 break
             }
-            let reportPath = response.notification.request.content.userInfo["reportPath"] as? String
             let reportExists = reportPath.map(FileManager.default.fileExists(atPath:)) ?? false
             switch Self.moveFailureOpenAction(
                 reportPath: reportPath,

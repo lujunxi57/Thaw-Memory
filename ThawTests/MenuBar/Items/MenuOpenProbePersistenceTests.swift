@@ -118,18 +118,60 @@ struct MenuOpenProbePersistenceTests {
         #expect(outcome.ignoredPersistentWindowIDs == [60])
     }
 
-    @Test("Entries for windows that disappeared are pruned so reused IDs start fresh")
-    func prunesClosedWindows() {
+    /// Pruning by the current candidate set restarted the freshness timer of
+    /// any window a probe happened not to enumerate (a probe that skips one
+    /// display's items), which kept every automatic move blocked. The caller
+    /// bounds the map by last sighting now.
+    @Test("A window a probe did not enumerate keeps its first-seen stamp")
+    func unmatchedWindowKeepsItsStamp() {
         let outcome = MenuBarItemManager.classifyMenuWindowCandidates(
-            candidates: [candidate(70)],
+            candidates: [candidate(60)],
             pointerLocation: nil,
             firstSeen: [60: start - threshold, 70: start],
-            now: start,
+            now: start + .seconds(1),
             isFirstProbe: false,
             threshold: threshold
         )
-        #expect(outcome.updatedFirstSeen[60] == nil)
+        // 70 is absent from this probe and must keep its stamp, or it restarts
+        // its 30 s freshness timer and blocks the next apply.
         #expect(outcome.updatedFirstSeen[70] == start)
+        #expect(outcome.updatedFirstSeen[60] == start - threshold)
+        #expect(!outcome.isMenuOpen)
+    }
+
+    /// A status item's own window is menu-related and untitled, so it looked
+    /// exactly like a just-opened menu and blocked the apply that would have
+    /// re-homed it.
+    @Test("An excluded status-item window is never a candidate")
+    func excludedWindowIsIgnored() {
+        let outcome = MenuBarItemManager.classifyMenuWindowCandidates(
+            candidates: [candidate(60)],
+            pointerLocation: nil,
+            firstSeen: [:],
+            now: start,
+            isFirstProbe: false,
+            threshold: threshold,
+            excludedWindowIDs: [60]
+        )
+        #expect(!outcome.isMenuOpen)
+        #expect(outcome.updatedFirstSeen[60] == nil)
+        #expect(outcome.ignoredPersistentWindowIDs.isEmpty)
+    }
+
+    @Test("Excluding one window leaves the others judged normally")
+    func exclusionDoesNotHideRealMenus() {
+        let outcome = MenuBarItemManager.classifyMenuWindowCandidates(
+            candidates: [candidate(60), candidate(90, x: 200)],
+            pointerLocation: nil,
+            firstSeen: [:],
+            now: start,
+            isFirstProbe: false,
+            threshold: threshold,
+            excludedWindowIDs: [60]
+        )
+        #expect(outcome.isMenuOpen)
+        #expect(outcome.updatedFirstSeen[60] == nil)
+        #expect(outcome.updatedFirstSeen[90] == start)
     }
 
     @Test("A fresh menu alongside a persistent window still reports open")

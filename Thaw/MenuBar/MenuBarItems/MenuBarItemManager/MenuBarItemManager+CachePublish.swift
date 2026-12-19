@@ -51,13 +51,12 @@ extension MenuBarItemManager {
                 if let temp = temporarilyShownItemContexts.first(where: { $0.tag == item.tag }) {
                     return temp
                 }
-                // Tag and PID match, only for an item physically in visible that belongs elsewhere.
+                // Tag and PID match for an item physically in visible while temporarily shown.
                 if let temp = temporarilyShownItemContexts.first(where: {
                     $0.tag.matchesIgnoringWindowID(item.tag) &&
                         $0.sourcePID == (item.sourcePID ?? item.ownerPID)
                 }),
-                    context.findSection(for: item) == .visible,
-                    temp.originalSection != .visible
+                    context.findSection(for: item) == .visible
                 {
                     return temp
                 }
@@ -194,6 +193,63 @@ extension MenuBarItemManager {
 
         let hasPendingDivergence = pendingDivergenceObservedAt != nil
 
+        // A known identifier sitting in a different section than the saved
+        // order is a bar Thaw has not re-homed yet: a restarted app's item
+        // lands leftmost, inside always-hidden. Saving it rewrites the
+        // remembered layout from an arrangement no apply ever produced.
+        let currentSections = Dictionary(
+            uniqueKeysWithValues: MenuBarSection.Name.allCases.map { section in
+                (sectionKey(for: section), context.cache[section].map(\.uniqueIdentifier))
+            }
+        )
+        let contradictingIdentifiers = LayoutSolver.identifiersContradictingSavedOrder(
+            currentSections: currentSections,
+            savedOrder: savedSectionOrder
+        )
+        if contradictingIdentifiers.isEmpty {
+            unappliedSectionMismatchSince = nil
+        } else if unappliedSectionMismatchSince == nil {
+            unappliedSectionMismatchSince = .now
+        }
+        let hasUnappliedSectionMismatch = LayoutSolver.shouldBlockSaveForUnappliedMismatch(
+            contradictingIdentifiers: contradictingIdentifiers,
+            mismatchFirstSeenAt: unappliedSectionMismatchSince,
+            now: .now,
+            lastApplyWasBlocked: lastSavedLayoutApplyWasBlocked,
+            hasPendingUserEdit: hasPendingOrderEdit
+        )
+        let hasRelativeOrderDrift = LayoutSolver.hasRelativeOrderDrift(
+            currentSections: currentSections,
+            savedOrder: savedSectionOrder
+        )
+        if !hasRelativeOrderDrift {
+            unappliedOrderDriftSince = nil
+        } else if unappliedOrderDriftSince == nil {
+            unappliedOrderDriftSince = .now
+        }
+        let hasUnresolvedOrderDrift = LayoutSolver.shouldBlockSaveForUnresolvedDivergence(
+            hasDivergence: hasRelativeOrderDrift,
+            firstSeenAt: unappliedOrderDriftSince,
+            now: .now,
+            lastApplyWasBlocked: lastSavedLayoutApplyWasBlocked,
+            hasPendingUserEdit: hasPendingOrderEdit
+        )
+        if hasUnresolvedOrderDrift {
+            MenuBarItemManager.diagLog.warning(
+                "Skipping saveSectionOrder; the live order contradicts the saved relative order and no successful apply has resolved it"
+            )
+        }
+
+        if hasUnappliedSectionMismatch {
+            MenuBarItemManager.diagLog.warning(
+                """
+                Skipping saveSectionOrder; \(contradictingIdentifiers.count) item(s) contradict the \
+                saved order and no successful apply has resolved it: \
+                \(contradictingIdentifiers.sorted())
+                """
+            )
+        }
+
         // Mirrors applySavedLayout's cooldown, or a cycle can save a bar nobody
         // arranged (#958). User moves are exempt: the save must win so the
         // restore doesn't later revert the drag as drift.
@@ -227,6 +283,10 @@ extension MenuBarItemManager {
                    hasPendingDivergence: hasPendingDivergence,
                    hasUnfinishedMoveBatch: hasUnfinishedMoveBatch,
                    isWithinMoveCooldown: isWithinMoveCooldown,
+                   hasUnappliedSectionMismatch: hasUnappliedSectionMismatch,
+                   blockedApplyWithDivergence: lastSavedLayoutApplyWasBlocked
+                       && !contradictingIdentifiers.isEmpty,
+                   hasUnresolvedOrderDrift: hasUnresolvedOrderDrift,
                    menuBarDisplayChanged: menuBarDisplayChanged
                )
            )

@@ -14,11 +14,8 @@ extension MenuBarItemImageCache {
     // MARK: Cache Access
 
     func updateAccessOrder(for tag: MenuBarItemTag) {
-        if accessOrder.contains(tag) {
-            accessOrder.move(members: CollectionOfOne(tag), to: accessOrder.endIndex)
-        } else {
-            accessOrder.append(tag)
-        }
+        accessOrder.remove(tag)
+        accessOrder.append(tag)
     }
 
     /// Gets an image from the cache and updates its access order.
@@ -80,6 +77,44 @@ extension MenuBarItemImageCache {
             trimmedImages = trimmedImages.filter { images[$0.key] != nil }
         }
         trimmedImages[tag] = (captured.cgImage, image)
+        return image
+    }
+
+    /// The item's image with the transparent top and bottom margins trimmed off.
+    ///
+    /// A capture from a notched display is as tall as its 43 pt menu bar with
+    /// the icon floating in transparent padding. Rendered whole, that padding
+    /// makes the floating Thaw Bar as thick as the notch.
+    ///
+    /// The left and right margins are never trimmed: macOS bakes the menu bar's
+    /// item spacing into each item's frame, so trimming them glued every icon
+    /// to its neighbour in the floating bar.
+    ///
+    /// Memoized per source CGImage, like trimmedImage(for:).
+    func compactImage(for tag: MenuBarItemTag) -> NSImage? {
+        guard let captured = image(for: tag) else {
+            compactImages.removeValue(forKey: tag)
+            return nil
+        }
+        if let memo = compactImages[tag], memo.source === captured.cgImage {
+            return memo.image
+        }
+        guard let trimmed = captured.cgImage.trimmingTransparency(
+            around: [.minYEdge, .maxYEdge]
+        ) else {
+            return nil
+        }
+        let image = NSImage(
+            cgImage: trimmed,
+            size: CGSize(
+                width: CGFloat(trimmed.width) / captured.scale,
+                height: CGFloat(trimmed.height) / captured.scale
+            )
+        )
+        if compactImages.count > images.count {
+            compactImages = compactImages.filter { images[$0.key] != nil }
+        }
+        compactImages[tag] = (captured.cgImage, image)
         return image
     }
 

@@ -43,7 +43,6 @@ final class LayoutBarItemView: LayoutBarArrangedView {
     /// trigger toggled while the editor is open would otherwise go stale.
     private var triggerObservationTask: Task<Void, Never>?
 
-    @MainActor
     deinit {
         imageObservationTask?.cancel()
         triggerObservationTask?.cancel()

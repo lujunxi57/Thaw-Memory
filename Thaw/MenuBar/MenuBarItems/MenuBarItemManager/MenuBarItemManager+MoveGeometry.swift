@@ -164,13 +164,25 @@ extension MenuBarItemManager {
         // true for parked items. The parked lane wins over a left display.
         guard
             let parkedLaneYRange,
-            let controlDividerX,
-            parkedLaneYRange.contains(bounds.midY),
-            bounds.maxX <= controlDividerX
+            parkedLaneYRange.contains(bounds.midY)
         else {
             return .invalid
         }
-        return .parked
+        if let controlDividerX, bounds.maxX <= controlDividerX {
+            return .parked
+        }
+        // A visible item occluded behind this display's notch has
+        // isOnScreen == false while its bounds lie inside selectedDisplay's
+        // menu bar band to the right of the divider. Treat it like a parked
+        // endpoint so parkedTeleport can relocate it cleanly without dragging
+        // across the notch.
+        if !isOnScreen,
+           let selectedDisplay = displays.first(where: { $0.id == selectedDisplayID }),
+           selectedDisplay.bounds.contains(center)
+        {
+            return .parked
+        }
+        return .invalid
     }
 
     /// Classifies a horizontal menu-bar path without consulting AppKit.
@@ -464,6 +476,32 @@ extension MenuBarItemManager {
         }
     }
 
+    /// Whether an endpoint disposition is acceptable on the selected display.
+    static nonisolated func isAcceptableMoveEndpointDisposition(
+        _ disposition: MoveEndpointDisposition
+    ) -> Bool {
+        switch disposition {
+        case .selectedDisplay, .parked:
+            true
+        case .otherDisplay, .invalid:
+            false
+        }
+    }
+
+    /// Whether a mid-drag release check should accept the given source and
+    /// target dispositions.
+    ///
+    /// During a teleport on macOS 15, the opening mouse-down is posted off
+    /// every display (`(20000, 20000)`), so WindowServer clamps the dragged
+    /// source window to the display's bottom-right corner outside the menu bar
+    /// lane. Only the destination target remains anchored to the bar.
+    static nonisolated func releaseEndpointDispositionsAreValid(
+        source _: MoveEndpointDisposition,
+        target: MoveEndpointDisposition
+    ) -> Bool {
+        isAcceptableMoveEndpointDisposition(target)
+    }
+
     /// Tells a parked item apart from a window on a display to the left.
     func validateMoveEndpointGeometry(
         item: MenuBarItem,
@@ -471,6 +509,49 @@ extension MenuBarItemManager {
         snapshot: [MenuBarItem],
         on displayID: CGDirectDisplayID
     ) throws -> (source: MoveEndpointDisposition, target: MoveEndpointDisposition) {
+        let sourceDisposition = try validateSingleMoveEndpointGeometry(
+            endpoint: item,
+            movingItem: item,
+            snapshot: snapshot,
+            on: displayID
+        )
+        let targetDisposition = try validateSingleMoveEndpointGeometry(
+            endpoint: target,
+            movingItem: item,
+            snapshot: snapshot,
+            on: displayID
+        )
+        return (sourceDisposition, targetDisposition)
+    }
+
+    /// Validates only the destination target while the source item is mid-drag.
+    ///
+    /// On macOS 15, an off-screen teleport press at `(20000, 20000)` moves the
+    /// dragged source window to the clamped bottom-right corner of the display
+    /// (outside the menu bar lane and often intersecting an adjacent display).
+    /// Re-validating the source endpoint before posting mouse-up would falsely
+    /// reject every working teleport as `staleDestination`.
+    @discardableResult
+    func validateMoveTargetGeometry(
+        item: MenuBarItem,
+        target: MenuBarItem,
+        snapshot: [MenuBarItem],
+        on displayID: CGDirectDisplayID
+    ) throws -> MoveEndpointDisposition {
+        try validateSingleMoveEndpointGeometry(
+            endpoint: target,
+            movingItem: item,
+            snapshot: snapshot,
+            on: displayID
+        )
+    }
+
+    private func validateSingleMoveEndpointGeometry(
+        endpoint: MenuBarItem,
+        movingItem: MenuBarItem,
+        snapshot: [MenuBarItem],
+        on displayID: CGDirectDisplayID
+    ) throws -> MoveEndpointDisposition {
         let selectedBounds = CGDisplayBounds(displayID)
         let displays = NSScreen.screens.map {
             MoveDisplayGeometry(id: $0.displayID, bounds: CGDisplayBounds($0.displayID))
@@ -490,26 +571,21 @@ extension MenuBarItemManager {
         }
         let dividerX = dividers.map(\.bounds.maxX).max() ?? selectedBounds.minX
 
-        func disposition(for endpoint: MenuBarItem) throws -> MoveEndpointDisposition {
-            let value = Self.moveEndpointDisposition(
-                bounds: endpoint.bounds,
-                isOnScreen: endpoint.isOnScreen,
-                selectedDisplayID: displayID,
-                displays: displays,
-                parkedLaneYRange: parkedLaneYRange,
-                controlDividerX: dividerX
+        let value = Self.moveEndpointDisposition(
+            bounds: endpoint.bounds,
+            isOnScreen: endpoint.isOnScreen,
+            selectedDisplayID: displayID,
+            displays: displays,
+            parkedLaneYRange: parkedLaneYRange,
+            controlDividerX: dividerX
+        )
+        guard Self.isAcceptableMoveEndpointDisposition(value) else {
+            MenuBarItemManager.diagLog.warning(
+                "Move rejected stale or cross-display endpoint geometry for \(endpoint.logString): disposition=\(String(describing: value)) bounds=\(NSStringFromRect(endpoint.bounds)) isOnScreen=\(endpoint.isOnScreen) dividerX=\(Double(dividerX)) dividers=\(dividers.count) parkedLaneY=\(parkedLaneYRange.map { "\(Double($0.lowerBound))...\(Double($0.upperBound))" } ?? "nil") display=\(NSStringFromRect(selectedBounds))"
             )
-            switch value {
-            case .selectedDisplay, .parked:
-                return value
-            case .otherDisplay, .invalid:
-                MenuBarItemManager.diagLog.warning(
-                    "Move rejected stale or cross-display endpoint geometry for \(endpoint.logString): disposition=\(String(describing: value)) bounds=\(NSStringFromRect(endpoint.bounds)) isOnScreen=\(endpoint.isOnScreen) dividerX=\(Double(dividerX)) dividers=\(dividers.count) parkedLaneY=\(parkedLaneYRange.map { "\(Double($0.lowerBound))...\(Double($0.upperBound))" } ?? "nil") display=\(NSStringFromRect(selectedBounds))"
-                )
-                throw EventError.staleDestination(item)
-            }
+            throw EventError.staleDestination(movingItem)
         }
-        return try (disposition(for: item), disposition(for: target))
+        return value
     }
 
     func transportDecision(

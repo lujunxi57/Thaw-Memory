@@ -54,6 +54,23 @@ nonisolated extension MenuBarSection {
         overflowEnabled && useThawBarOnOverflow && hasEjectedItems
     }
 
+    /// Whether visible items the active display's notch has swallowed force
+    /// the Thaw Bar on top of the display's own setting.
+    ///
+    /// macOS drops status items that do not fit right of the notch instead of
+    /// rendering them under it, so on that display they are neither visible
+    /// nor clickable while the saved layout still records them as visible.
+    /// Ejecting them into hidden would reorder the shared menu bar and cost
+    /// every other display its icons, so they are surfaced in the Thaw Bar
+    /// instead and nothing moves.
+    static func forcesIceBarForNotchSwallowedItems(
+        overflowEnabled: Bool,
+        useThawBarOnOverflow: Bool,
+        hasSwallowedVisibleItems: Bool
+    ) -> Bool {
+        overflowEnabled && useThawBarOnOverflow && hasSwallowedVisibleItems
+    }
+
     /// Whether the given section presents in the Thaw Bar.
     ///
     /// displayUsesThawBar sends every section there. alwaysHiddenUsesThawBar
@@ -107,9 +124,10 @@ nonisolated extension MenuBarSection {
     /// Dock icon, so the keep-Dock-clean setting disables it.
     static func allowsHidingApplicationMenus(
         hideApplicationMenus: Bool,
-        hideDockIconWhenToggling: Bool
+        hideDockIconWhenToggling: Bool,
+        adaptiveBarPresentation: Bool = false
     ) -> Bool {
-        hideApplicationMenus && !hideDockIconWhenToggling
+        hideApplicationMenus && !hideDockIconWhenToggling && !adaptiveBarPresentation
     }
 
     /// Decides whether inline presentation fits, optionally allowing the app

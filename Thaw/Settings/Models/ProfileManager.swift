@@ -37,9 +37,13 @@ final class ProfileManager {
     /// Tasks backing the swift-async-algorithms debounces installed by
     /// performSetup(with:). Each owns its own notification observer and
     /// removes it when the task ends, so deinit only has to cancel them.
+    @ObservationIgnored
     private(set) var screenParametersTask: Task<Void, Never>?
+    @ObservationIgnored
     private(set) var focusFilterActivatedTask: Task<Void, Never>?
+    @ObservationIgnored
     private(set) var focusFilterDeactivatedTask: Task<Void, Never>?
+    @ObservationIgnored
     private(set) var spaceChangeTask: Task<Void, Never>?
 
     /// Tracks the last seen active display UUID for auto-switch debouncing.
@@ -93,7 +97,6 @@ final class ProfileManager {
         loadManifest()
     }
 
-    @MainActor
     deinit {
         // Each observer task is manually owned, so cancel it here. Ending a
         // task runs its defer, which removes its notification observer.

@@ -16,6 +16,7 @@ import Testing
 /// top-left-origin, but was built from bottom-left-origin NSScreen.frame,
 /// so it selected the bottom strip. Both bands have the same size, so
 /// nothing downstream could reject it.
+@MainActor
 @Suite("Capture inspector band")
 struct CaptureInspectorBandTests {
     /// A 1728×1117pt built-in display at the Core Graphics global origin.

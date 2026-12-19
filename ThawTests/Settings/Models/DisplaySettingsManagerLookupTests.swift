@@ -59,6 +59,27 @@ private func perDisplayChange(_ userInfo: [AnyHashable: Any]) -> Notification {
 @MainActor
 @Suite("Display settings lookup and loading", .serialized)
 struct DisplaySettingsManagerLookupTests {
+    @Test("Adaptive presentation preserves the original reveal mode and spacing")
+    func adaptiveRevealOverride() throws {
+        try withScratchDefaults { _ in
+            Defaults.set(Data("{}".utf8), forKey: .displayIceBarConfigurations)
+            let manager = DisplaySettingsManager()
+            manager.globalConfiguration = DisplayIceBarConfiguration.defaultConfiguration
+                .withUseIceBar(true)
+                .withAlwaysShowHiddenItems(true)
+                .withItemSpacingOffset(-8)
+            manager.adaptiveBarPresentation = true
+            let restored = DisplaySettingsManager()
+            #expect(restored.adaptiveBarPresentation)
+            #expect(!restored.useIceBar(for: unresolvableDisplayID))
+            #expect(!restored.alwaysShowHiddenItems(for: unresolvableDisplayID))
+            #expect(restored.globalConfiguration.itemSpacingOffset == -8)
+            restored.adaptiveBarPresentation = false
+            #expect(restored.useIceBar(for: unresolvableDisplayID))
+            #expect(restored.alwaysShowHiddenItems(for: unresolvableDisplayID))
+        }
+    }
+
     // MARK: - Loading persisted state
 
     @MainActor

@@ -492,7 +492,7 @@ final class MenuBarOverlayPanel: NSPanel, @unchecked Sendable {
     /// If the per-display space is unknown, the active-menu-bar display falls
     /// back to the global active space; "assume fine" stranded panels for good
     /// (#794). Other displays stay conservative, since a wrong order-out flickers.
-    static func isStranded(
+    static nonisolated func isStranded(
         panelSpaces: [CGSSpaceID],
         currentSpace: CGSSpaceID?,
         globalActiveSpace: CGSSpaceID,
@@ -621,6 +621,7 @@ private final class MenuBarOverlayPanelContentView: NSView {
         isDraggingMenuBarItemObservationTask?.cancel()
     }
 
+    #if compiler(>=6.2)
     /// An NSView because NSGlassEffectView is macOS 26 only.
     private var tintGlassStorage: NSView?
 
@@ -665,6 +666,7 @@ private final class MenuBarOverlayPanelContentView: NSView {
         layer.fillColor = nil
         return layer
     }()
+    #endif
 
     private var shapeCGPath: CGPath?
 
@@ -1274,11 +1276,14 @@ private final class MenuBarOverlayPanelContentView: NSView {
         return NSGradient(starting: startColor, ending: endColor)
     }
 
+    #if compiler(>=6.2)
     private var isBackgroundGlassActive = false
+    #endif
 
     /// Adds or removes the glass container on the panel based on background kind.
     /// Before macOS 26 there is no glass, and the picker hides the option.
     private func updateBackgroundGlass() {
+        #if compiler(>=6.2)
         guard #available(macOS 26.0, *) else { return }
         guard let panel = window as? MenuBarOverlayPanel else { return }
         if configuration.backgroundKind == .glass {
@@ -1328,11 +1333,13 @@ private final class MenuBarOverlayPanelContentView: NSView {
             realContent.removeFromSuperview()
             panel.contentView = realContent
         }
+        #endif
     }
 
     /// Adds or removes the tint glass effect subview, masked to the shape path.
     /// Before macOS 26 there is no glass, and the picker hides the option.
     private func updateTintGlass() {
+        #if compiler(>=6.2)
         guard #available(macOS 26.0, *) else { return }
         if configuration.tintKind == .glass, let shapeCGPath {
             if tintGlassView.superview == nil {
@@ -1365,6 +1372,7 @@ private final class MenuBarOverlayPanelContentView: NSView {
             tintGlassView.isHidden = true
             tintGlassBorderLayer.isHidden = true
         }
+        #endif
     }
 
     /// Draws the background surrounding the shape in the given rectangle.

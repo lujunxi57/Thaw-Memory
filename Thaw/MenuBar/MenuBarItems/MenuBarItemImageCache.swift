@@ -174,6 +174,9 @@ final class MenuBarItemImageCache: @unchecked Sendable {
     /// Not observable: it's filled from SwiftUI bodies and must not invalidate them.
     @ObservationIgnored var trimmedImages = [MenuBarItemTag: (source: CGImage, image: NSImage)]()
 
+    /// Memoized vertical trims, see compactImage(for:).
+    @ObservationIgnored var compactImages = [MenuBarItemTag: (source: CGImage, image: NSImage)]()
+
     static let maxCacheSize = 200
 
     /// LRU tracking from least to most recently used.
@@ -216,27 +219,34 @@ final class MenuBarItemImageCache: @unchecked Sendable {
     private var cancellables = Set<AnyCancellable>()
 
     /// AdvancedSettings is @Observable, not a Combine ObservableObject.
+    @ObservationIgnored
     private var iconRefreshIntervalObservationTask: Task<Void, Never>?
 
     /// AppNavigationState is @Observable, not a Combine ObservableObject.
+    @ObservationIgnored
     private var navigationStateObservationTask: Task<Void, Never>?
 
     /// Feeds colorChangeSubject so the @Observable averageColorInfo joins the Combine merge.
+    @ObservationIgnored
     private var averageColorInfoObservationTask: Task<Void, Never>?
 
     private let colorChangeSubject = PassthroughSubject<Void, Never>()
 
     /// Feeds itemCacheChangeSubject so the @Observable itemCache joins the Combine merge.
+    @ObservationIgnored
     private var itemCacheObservationTask: Task<Void, Never>?
 
     private let itemCacheChangeSubject = PassthroughSubject<Void, Never>()
 
+    @ObservationIgnored
     private var memoryPressureSource: DispatchSourceMemoryPressure?
 
     /// The currently running cache update task, if any.
+    @ObservationIgnored
     private var currentUpdateTask: Task<Void, Never>?
 
     /// The currently running live-refresh task, if any.
+    @ObservationIgnored
     var liveRefreshTask: Task<Void, Never>?
 
     /// Timestamp of the last Hidden-section capture.
@@ -284,7 +294,6 @@ final class MenuBarItemImageCache: @unchecked Sendable {
         isItemHotkeyListExpanded = expanded
     }
 
-    @MainActor
     deinit {
         memoryPressureSource?.cancel()
         currentUpdateTask?.cancel()

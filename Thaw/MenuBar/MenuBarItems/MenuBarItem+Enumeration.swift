@@ -98,7 +98,15 @@ nonisolated extension MenuBarItem {
             bridgingOption.insert(.activeSpace)
         }
 
-        let rawWindowIDs = Bridging.getMenuBarWindowList(option: bridgingOption)
+        let targetSpaceID: CGSSpaceID? = if option.contains(.activeSpace), let display {
+            Bridging.getCurrentSpaceID(for: display)
+        } else {
+            nil
+        }
+        let rawWindowIDs = Bridging.getMenuBarWindowList(
+            option: bridgingOption,
+            spaceID: targetSpaceID
+        )
         diagLog.debug("getMenuBarItemWindows: Bridging returned \(rawWindowIDs.count) window IDs (display=\(display.map { "\($0)" } ?? "nil"))")
 
         let displayBounds = display.map { CGDisplayBounds($0) }

@@ -354,11 +354,14 @@ extension MenuBarItemImageCache {
     ///
     /// @concurrent because nonisolated alone stays on the caller's actor
     /// (SE-0461), which would put the capture work on the main thread.
+    #if compiler(>=6.2)
     @concurrent
+    #endif
     nonisolated func refreshImages(
         of items: [MenuBarItem],
         scale: CGFloat,
-        viaSCK: Bool = false
+        viaSCK: Bool = false,
+        tagOverrides: [CGWindowID: MenuBarItemTag] = [:]
     ) async {
         if !viaSCK {
             await refreshImagesFromCaptureService(items: items, scale: scale)
@@ -436,7 +439,8 @@ extension MenuBarItemImageCache {
             guard let image = compositeImage.cropping(to: cropRect)?.detachedCopy() else {
                 continue
             }
-            newImages[item.tag] = CapturedImage(cgImage: image, scale: effectiveScale)
+            let keyTag = tagOverrides[windowID] ?? item.tag
+            newImages[keyTag] = CapturedImage(cgImage: image, scale: effectiveScale)
         }
 
         guard !newImages.isEmpty, !Task.isCancelled else { return }
@@ -505,7 +509,9 @@ extension MenuBarItemImageCache {
         return captured
     }
 
+    #if compiler(>=6.2)
     @concurrent
+    #endif
     private static nonisolated func captureCurrentImages(
         requests: [IdentifierCaptureRequest],
         scale: CGFloat,

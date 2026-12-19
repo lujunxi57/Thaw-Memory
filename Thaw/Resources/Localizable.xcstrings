@@ -1,6 +1,40 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "layout.adaptiveBar.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adapt to available menu bar space"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "根据菜单栏空间自动展开"
+          }
+        }
+      }
+    },
+    "layout.adaptiveBar.detail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand inline when items fit. Otherwise open the Thaw Bar without hiding app menus. Overrides display reveal settings while on."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "空间足够时在菜单栏展开，放不下时使用独立图标栏，保留应用菜单。开启后优先于各显示器的展开设置。"
+          }
+        }
+      }
+    },
     "(no script selected)" : {
       "comment" : "A placeholder displayed in the \"Path\" column of a hook row when no script is selected.",
       "localizations" : {

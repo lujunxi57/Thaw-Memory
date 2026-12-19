@@ -78,9 +78,49 @@ enum HookRunner {
 
     /// Outcome of racing the subprocess against the timeout.
     private enum RaceOutcome {
-        case completed(ExecutionResult<Void, StringOutput<UTF8>, StringOutput<UTF8>>)
+        case completed(ExecutionResult<CapturedOutput>)
         case failed(any Error)
         case timedOut
+    }
+
+    private struct CapturedOutput: Sendable {
+        let stdout: String
+        let stderr: String
+    }
+
+    private struct OutputLimitExceeded: Error {}
+
+    private static func collectOutput(
+        _ stream: AsyncBufferSequence,
+        from execution: Execution
+    ) async throws -> String {
+        var bytes: [UInt8] = []
+        do {
+            for try await buffer in stream {
+                guard buffer.count <= outputByteLimit - bytes.count else {
+                    throw OutputLimitExceeded()
+                }
+                buffer.withUnsafeBytes { bytes.append(contentsOf: $0) }
+            }
+        } catch {
+            try? execution.send(signal: .terminate, toProcessGroup: true)
+            throw error
+        }
+        return String(decoding: bytes, as: Unicode.UTF8.self)
+    }
+
+    private static func captureOutput(
+        from execution: Execution,
+        stdout: AsyncBufferSequence,
+        stderr: AsyncBufferSequence
+    ) async throws -> CapturedOutput {
+        try await withTaskCancellationHandler {
+            async let output = collectOutput(stdout, from: execution)
+            async let errors = collectOutput(stderr, from: execution)
+            return try await CapturedOutput(stdout: output, stderr: errors)
+        } onCancel: {
+            try? execution.send(signal: .terminate, toProcessGroup: true)
+        }
     }
 
     /// Non-throwing wrapper. Logs every outcome (success, failure, skip)
@@ -164,14 +204,13 @@ enum HookRunner {
         // createSession is required. Without it the hook shares Thaw's process group
         // and the signal would hit Thaw too.
         //
-        // SIGTERM, not SIGINT: non-interactive sh starts background jobs with SIGINT
-        // ignored, and Subprocess ends the sequence once the wrapper exits. A child that
-        // traps SIGTERM can still outlive the run.
+        // SIGTERM, not SIGINT: non-interactive sh starts background jobs with SIGINT ignored.
+        // Subprocess 0.2.1 tears down the leader. The stream body signals its process group.
         let platformOptions: PlatformOptions = {
             var options = PlatformOptions()
             options.createSession = true
             options.teardownSequence = [
-                .send(signal: .terminate, toProcessGroup: true, allowedDurationToNextStep: .seconds(1)),
+                .send(signal: .terminate, allowedDurationToNextStep: .seconds(1)),
             ]
             return options
         }()
@@ -189,10 +228,10 @@ enum HookRunner {
                     .path(executablePath),
                     arguments: Arguments(arguments),
                     environment: environment,
-                    platformOptions: platformOptions,
-                    output: .string(limit: outputByteLimit),
-                    error: .string(limit: outputByteLimit)
-                )
+                    platformOptions: platformOptions
+                ) { (execution: Execution, _: StandardInputWriter, stdout: AsyncBufferSequence, stderr: AsyncBufferSequence) in
+                    try await captureOutput(from: execution, stdout: stdout, stderr: stderr)
+                }
                 continuation.yield(.completed(result))
             } catch {
                 continuation.yield(.failed(error))
@@ -230,11 +269,11 @@ enum HookRunner {
         case let .failed(error):
             throw HookError.runFailed(path: hook.path, error: error)
         case let .completed(result):
-            let stdout = result.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-            let stderr = result.standardError.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stdout = result.value.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stderr = result.value.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             let exitStatus: Int32 = switch result.terminationStatus {
             case let .exited(code): code
-            case let .signaled(code): code
+            case let .unhandledException(code): code
             }
             guard result.terminationStatus.isSuccess else {
                 throw HookError.nonZeroExit(exitStatus)

@@ -57,24 +57,26 @@ final class MenuBarManager {
 
     /// Task observing DisplaySettingsManager.configurations, which is
     /// @Observable rather than a Combine ObservableObject.
+    @ObservationIgnored
     private var displayConfigurationsObservationTask: Task<Void, Never>?
 
     /// Task observing settingsWindow, re-subscribing the window's
     /// isVisible KVO publisher for each new non-nil window.
+    @ObservationIgnored
     private var settingsWindowObservationTask: Task<Void, Never>?
 
     /// Task observing appearanceManager.configuration for adaptive-color
     /// refresh start/stop.
+    @ObservationIgnored
     private var appearanceConfigurationObservationTask: Task<Void, Never>?
 
     /// Task observing itemManager.itemCache, debounced with AsyncAlgorithms.
+    @ObservationIgnored
     private var itemCacheHotkeyObservationTask: Task<Void, Never>?
 
-    @MainActor
     deinit {
         displayConfigurationsObservationTask?.cancel()
         settingsWindowObservationTask?.cancel()
-        settingsWindowVisibilityCancellable?.cancel()
         appearanceConfigurationObservationTask?.cancel()
         itemCacheHotkeyObservationTask?.cancel()
         attentionObservationTask?.cancel()
@@ -107,6 +109,7 @@ final class MenuBarManager {
 
     /// Task observing imageCache.tagsSeekingAttention for items that have
     /// started blinking while hidden.
+    @ObservationIgnored
     private var attentionObservationTask: Task<Void, Never>?
 
     /// Watches the system wallpaper index so an adaptive bar re-samples the
@@ -516,7 +519,8 @@ final class MenuBarManager {
                 guard
                     MenuBarSection.allowsHidingApplicationMenus(
                         hideApplicationMenus: appState.settings.advanced.hideApplicationMenus,
-                        hideDockIconWhenToggling: false
+                        hideDockIconWhenToggling: false,
+                        adaptiveBarPresentation: appState.settings.displaySettings.adaptiveBarPresentation
                     ),
                     !appState.settings.displaySettings.configurationForActiveDisplay().useIceBar,
                     !isMenuBarHiddenBySystem,
@@ -1030,6 +1034,7 @@ final class MenuBarManager {
             diagLog.error("Error hiding application menus: Missing app state")
             return
         }
+        guard manual || !appState.settings.displaySettings.adaptiveBarPresentation else { return }
 
         if isHidingApplicationMenus {
             return

@@ -95,6 +95,7 @@ extension AppSettings {
 
     /// Resets Display settings to their default values.
     func resetDisplay() {
+        displaySettings.adaptiveBarPresentation = Defaults.DefaultValue.adaptiveBarPresentation
         displaySettings.configurations = Defaults.DefaultValue.displayIceBarConfigurations
         displaySettings.globalConfiguration = Defaults.DefaultValue.globalDisplayConfiguration
         displaySettings.confirmSpacingRelaunch = Defaults.DefaultValue.confirmSpacingRelaunch

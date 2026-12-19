@@ -143,7 +143,7 @@ extension Hotkey {
 
 // MARK: Hotkey: Equatable
 
-extension Hotkey: @MainActor Equatable {
+extension Hotkey: @preconcurrency Equatable {
     static func == (lhs: Hotkey, rhs: Hotkey) -> Bool {
         lhs.keyCombination == rhs.keyCombination &&
             lhs.action == rhs.action
@@ -152,7 +152,7 @@ extension Hotkey: @MainActor Equatable {
 
 // MARK: Hotkey: Hashable
 
-extension Hotkey: @MainActor Hashable {
+extension Hotkey: @preconcurrency Hashable {
     func hash(into hasher: inout Hasher) {
         hasher.combine(keyCombination)
         hasher.combine(action)

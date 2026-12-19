@@ -38,12 +38,14 @@ final class CustomTooltipPanel: NSPanel {
 
     /// Liquid Glass on macOS 26, the tooltip material before.
     private let glassView: NSView = {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let view = NSGlassEffectView()
             view.cornerRadius = 4
             view.translatesAutoresizingMaskIntoConstraints = false
             return view
         }
+        #endif
         let view = NSVisualEffectView()
         view.material = .toolTip
         view.state = .active
@@ -80,17 +82,7 @@ final class CustomTooltipPanel: NSPanel {
         labelContainer.translatesAutoresizingMaskIntoConstraints = false
         labelContainer.addSubview(label)
 
-        if #available(macOS 26.0, *), let glassView = glassView as? NSGlassEffectView {
-            glassView.contentView = labelContainer
-        } else {
-            glassView.addSubview(labelContainer)
-            NSLayoutConstraint.activate([
-                labelContainer.topAnchor.constraint(equalTo: glassView.topAnchor),
-                labelContainer.leadingAnchor.constraint(equalTo: glassView.leadingAnchor),
-                labelContainer.trailingAnchor.constraint(equalTo: glassView.trailingAnchor),
-                labelContainer.bottomAnchor.constraint(equalTo: glassView.bottomAnchor),
-            ])
-        }
+        installLabelContainer(labelContainer)
         contentView.addSubview(glassView)
         self.contentView = contentView
 
@@ -104,6 +96,22 @@ final class CustomTooltipPanel: NSPanel {
             label.leadingAnchor.constraint(equalTo: labelContainer.leadingAnchor, constant: 6),
             label.trailingAnchor.constraint(equalTo: labelContainer.trailingAnchor, constant: -6),
             label.bottomAnchor.constraint(equalTo: labelContainer.bottomAnchor, constant: -2),
+        ])
+    }
+
+    private func installLabelContainer(_ labelContainer: NSView) {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), let view = glassView as? NSGlassEffectView {
+            view.contentView = labelContainer
+            return
+        }
+        #endif
+        glassView.addSubview(labelContainer)
+        NSLayoutConstraint.activate([
+            labelContainer.topAnchor.constraint(equalTo: glassView.topAnchor),
+            labelContainer.leadingAnchor.constraint(equalTo: glassView.leadingAnchor),
+            labelContainer.trailingAnchor.constraint(equalTo: glassView.trailingAnchor),
+            labelContainer.bottomAnchor.constraint(equalTo: glassView.bottomAnchor),
         ])
     }
 
@@ -229,7 +237,7 @@ final class CustomTooltipController {
         self.view = view
     }
 
-    isolated deinit {
+    deinit {
         timer?.cancel()
     }
 

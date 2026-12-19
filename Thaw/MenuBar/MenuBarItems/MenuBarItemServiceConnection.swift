@@ -37,11 +37,15 @@ extension MenuBarItemService {
         /// Whether the service runs at all. Before macOS 26 item windows are
         /// owned by their source app, so nothing needs it.
         static var isServiceAvailable: Bool {
+            #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 true
             } else {
                 false
             }
+            #else
+            false
+            #endif
         }
 
         private init() {
@@ -181,6 +185,7 @@ extension MenuBarItemService {
 extension MenuBarItemService {
     /// A wrapper around an XPC session.
     private final nonisolated class Session: Sendable {
+        #if compiler(>=6.2)
         /// Every access goes through sessionLock, including the cancellation
         /// handler, so a stale handler can't nil out a newer session.
         private final nonisolated class Storage: @unchecked Sendable {
@@ -267,10 +272,13 @@ extension MenuBarItemService {
         private let storage: Storage
 
         private let diagLog: DiagLog
+        #endif
 
         init(queue: DispatchQueue, diagLog: DiagLog, onInvalidate: @escaping @Sendable () -> Void) {
+            #if compiler(>=6.2)
             self.storage = Storage(queue: queue, diagLog: diagLog, onInvalidate: onInvalidate)
             self.diagLog = diagLog
+            #endif
         }
 
         deinit {
@@ -278,7 +286,9 @@ extension MenuBarItemService {
         }
 
         func cancel(reason: String) {
+            #if compiler(>=6.2)
             storage.cancel(reason: reason)
+            #endif
         }
 
         /// Sends the given request to the service asynchronously and returns the response.
@@ -287,6 +297,7 @@ extension MenuBarItemService {
         /// of the reply or cancellation handler resumes the continuation, so
         /// Task cancellation unblocks the caller immediately.
         func sendAsync(request: Request) async -> Response? {
+            #if compiler(>=6.2)
             // The service never activates its listener before macOS 26.
             guard #available(macOS 26.0, *) else { return nil }
             let xpcSession: XPCSession
@@ -312,6 +323,9 @@ extension MenuBarItemService {
                     )
                 }
             )
+            #else
+            nil
+            #endif
         }
     }
 }

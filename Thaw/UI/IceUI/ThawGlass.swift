@@ -18,13 +18,18 @@ enum ThawGlass {
 
     /// Whether this system draws Liquid Glass.
     nonisolated static var isSupported: Bool {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             true
         } else {
             false
         }
+        #else
+        false
+        #endif
     }
 
+    #if compiler(>=6.2)
     @available(macOS 26.0, *)
     var glass: Glass {
         switch self {
@@ -33,34 +38,55 @@ enum ThawGlass {
         case let .clear(tint): .clear.tint(tint)
         }
     }
+    #endif
 }
 
 extension View {
     /// Liquid Glass in shape on macOS 26, a material fill before.
     @ViewBuilder
     func thawGlass(_ variant: ThawGlass = .regular, in shape: some Shape) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             glassEffect(variant.glass, in: shape)
         } else {
-            switch variant {
-            case .regular, .interactive:
-                background(.regularMaterial, in: shape)
-            case let .clear(tint):
-                background(tint, in: shape).background(.ultraThinMaterial, in: shape)
-            }
+            thawMaterial(variant, in: shape)
+        }
+        #else
+        thawMaterial(variant, in: shape)
+        #endif
+    }
+
+    @ViewBuilder
+    private func thawMaterial(_ variant: ThawGlass, in shape: some Shape) -> some View {
+        switch variant {
+        case .regular, .interactive:
+            background(.regularMaterial, in: shape)
+        case let .clear(tint):
+            background(tint, in: shape).background(.ultraThinMaterial, in: shape)
         }
     }
 
     /// The glass button style on macOS 26, the bordered one before.
     @ViewBuilder
     func thawGlassButtonStyle(prominent: Bool = false) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             if prominent {
                 buttonStyle(.glassProminent)
             } else {
                 buttonStyle(.glass)
             }
-        } else if prominent {
+        } else {
+            thawBorderedButtonStyle(prominent: prominent)
+        }
+        #else
+        thawBorderedButtonStyle(prominent: prominent)
+        #endif
+    }
+
+    @ViewBuilder
+    private func thawBorderedButtonStyle(prominent: Bool) -> some View {
+        if prominent {
             buttonStyle(.borderedProminent)
         } else {
             buttonStyle(.bordered)
@@ -75,6 +101,7 @@ enum ThawScrollEdgeEffect {
     case automatic
     case soft
 
+    #if compiler(>=6.2)
     @available(macOS 26.0, *)
     var style: ScrollEdgeEffectStyle {
         switch self {
@@ -82,6 +109,7 @@ enum ThawScrollEdgeEffect {
         case .soft: .soft
         }
     }
+    #endif
 }
 
 extension View {
@@ -95,23 +123,39 @@ extension View {
         spacing: CGFloat? = nil,
         @ViewBuilder content: () -> some View
     ) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             safeAreaBar(edge: edge, spacing: spacing, content: content)
         } else {
-            safeAreaInset(edge: edge, spacing: spacing) {
-                content().background(.bar)
-            }
+            thawSafeAreaInset(edge: edge, spacing: spacing, content: content)
+        }
+        #else
+        thawSafeAreaInset(edge: edge, spacing: spacing, content: content)
+        #endif
+    }
+
+    private func thawSafeAreaInset(
+        edge: VerticalEdge,
+        spacing: CGFloat?,
+        content: () -> some View
+    ) -> some View {
+        safeAreaInset(edge: edge, spacing: spacing) {
+            content().background(.bar)
         }
     }
 
     /// The scroll edge effect on macOS 26. Before, scroll views have none.
     @ViewBuilder
     func thawScrollEdgeEffect(_ effect: ThawScrollEdgeEffect, for edges: Edge.Set) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             scrollEdgeEffectStyle(effect.style, for: edges)
         } else {
             self
         }
+        #else
+        self
+        #endif
     }
 }
 
@@ -120,10 +164,14 @@ struct ThawGlassContainer<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             GlassEffectContainer { content }
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }

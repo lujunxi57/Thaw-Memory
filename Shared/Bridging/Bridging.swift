@@ -441,7 +441,10 @@ nonisolated extension Bridging {
     ///
     /// option: Options that filter the returned list.
     /// Pass an empty option set to return all available windows.
-    static func getMenuBarWindowList(option: MenuBarWindowListOption = []) -> [CGWindowID] {
+    static func getMenuBarWindowList(
+        option: MenuBarWindowListOption = [],
+        spaceID: CGSSpaceID? = nil
+    ) -> [CGWindowID] {
         var predicates = [(CGWindowID) -> Bool]()
 
         if option.contains(.onScreen) {
@@ -453,10 +456,10 @@ nonisolated extension Bridging {
         }
 
         if option.contains(.activeSpace) {
-            let activeSpaceID = getActiveSpaceID()
-            diagLog.debug("getMenuBarWindowList: activeSpace filter active, spaceID = \(activeSpaceID)")
+            let targetSpaceID = spaceID ?? getActiveSpaceID()
+            diagLog.debug("getMenuBarWindowList: activeSpace filter active, spaceID = \(targetSpaceID)")
             predicates.append { windowID in
-                isWindowOnSpace(windowID, activeSpaceID)
+                isWindowOnSpace(windowID, targetSpaceID)
             }
         }
 

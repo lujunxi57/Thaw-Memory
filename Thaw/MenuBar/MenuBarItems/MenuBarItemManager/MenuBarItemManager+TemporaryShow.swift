@@ -27,8 +27,16 @@ extension MenuBarItemManager {
         /// ClickReactionVerifier/Snapshot/pids.
         let interfacePIDs: Set<pid_t>
 
-        /// The display identifier where the item was shown.
+        /// The display identifier where the item was shown and clicked.
         let displayID: CGDirectDisplayID
+
+        /// The display identifier where the item's move and return are performed.
+        ///
+        /// Equals `displayID` in single-display / un-notched flows. When a
+        /// notched secondary display drops an item (or its divider) from its
+        /// own bar, moves run on a display that renders both the item and its
+        /// neighbors while clicks target `displayID`.
+        let moveDisplayID: CGDirectDisplayID
 
         /// Captured at show time; may be stale by rehide time.
         let returnDestination: MoveDestination
@@ -145,6 +153,7 @@ extension MenuBarItemManager {
             sourcePID: pid_t,
             interfacePIDs: Set<pid_t>,
             displayID: CGDirectDisplayID,
+            moveDisplayID: CGDirectDisplayID? = nil,
             returnDestination: MoveDestination,
             fallbackNeighbor: (tag: MenuBarItemTag, pid: pid_t)?,
             originalSection: MenuBarSection.Name
@@ -153,6 +162,7 @@ extension MenuBarItemManager {
             self.sourcePID = sourcePID
             self.interfacePIDs = interfacePIDs
             self.displayID = displayID
+            self.moveDisplayID = moveDisplayID ?? displayID
             self.returnDestination = returnDestination
             self.fallbackNeighbor = fallbackNeighbor
             self.originalSection = originalSection
@@ -236,13 +246,78 @@ extension MenuBarItemManager {
     /// click targets current windowID and bounds rather than a stale
     /// pre-move struct.
     ///
-    /// Prefers an exact windowID match, then tag plus PID, then returns the
-    /// caller's struct unchanged.
-    private func refreshedClickTarget(for item: MenuBarItem, on displayID: CGDirectDisplayID) async -> MenuBarItem {
+    /// Prefers an exact windowID match, then tag plus PID, then cross-display
+    /// `(PID, width)` match near `preferredMaxX` (when moved onto another display),
+    /// then returns the caller's struct unchanged.
+    private func refreshedClickTarget(
+        for item: MenuBarItem,
+        on displayID: CGDirectDisplayID,
+        preferredMaxX: CGFloat? = nil
+    ) async -> MenuBarItem {
+        await liveClickTarget(for: item, on: displayID, preferredMaxX: preferredMaxX) ?? item
+    }
+
+    /// Looks up a live on-screen copy of `item` on `displayID`, returning nil
+    /// when `displayID` does not currently render it.
+    private func liveClickTarget(
+        for item: MenuBarItem,
+        on displayID: CGDirectDisplayID,
+        preferredMaxX: CGFloat? = nil
+    ) async -> MenuBarItem? {
         let refreshedItems = await MenuBarItem.getMenuBarItems(on: displayID, option: .onScreen)
-        return refreshedItems.first(where: { $0.windowID == item.windowID })
-            ?? refreshedItems.first(matchingTag: item.tag, pid: item.sourcePID ?? item.ownerPID)
-            ?? item
+        return LayoutSolver.crossDisplayMatch(
+            for: item,
+            in: refreshedItems,
+            preferredMaxX: preferredMaxX
+        )
+    }
+
+    /// Waits briefly for a moved item to appear on-screen on `clickDisplayID`
+    /// after a cross-display move so the click opens its menu on `clickDisplayID`.
+    private func waitForItemOnDisplay(
+        _ item: MenuBarItem,
+        on displayID: CGDirectDisplayID,
+        preferredMaxX: CGFloat?,
+        timeout: Duration
+    ) async -> MenuBarItem? {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if let match = await liveClickTarget(for: item, on: displayID, preferredMaxX: preferredMaxX) {
+                return match
+            }
+            await eventSleep(for: .milliseconds(20))
+        }
+        return await liveClickTarget(for: item, on: displayID, preferredMaxX: preferredMaxX)
+    }
+
+    /// Infers a candidate item's section from the dividers present in `orderedItems`
+    /// when `itemCache` holds tags from another display.
+    private static nonisolated func geometricSection(
+        for candidate: MenuBarItem,
+        in orderedItems: [MenuBarItem]
+    ) -> MenuBarSection.Name? {
+        guard !candidate.isControlItem else { return nil }
+        guard let hiddenControl = orderedItems.first(matching: .hiddenControlItem) else {
+            return nil
+        }
+        if candidate.bounds.minX >= hiddenControl.bounds.maxX - 1 {
+            return .visible
+        }
+        if let alwaysHiddenControl = orderedItems.first(matching: .alwaysHiddenControlItem) {
+            if candidate.bounds.maxX <= alwaysHiddenControl.bounds.minX + 1 {
+                return .alwaysHidden
+            }
+            if candidate.bounds.minX >= alwaysHiddenControl.bounds.maxX - 1,
+               candidate.bounds.maxX <= hiddenControl.bounds.minX + 1
+            {
+                return .hidden
+            }
+            return nil
+        }
+        if candidate.bounds.maxX <= hiddenControl.bounds.minX + 1 {
+            return .hidden
+        }
+        return nil
     }
 
     /// Gets the destination to return the given item to after it is
@@ -261,7 +336,9 @@ extension MenuBarItemManager {
         // on-screen adjacency.
         let orderedItems = items.sorted { $0.bounds.minX < $1.bounds.minX }
 
-        guard let index = orderedItems.firstIndex(matching: item.tag) else {
+        guard let index = orderedItems.firstIndex(where: { $0.windowID == item.windowID })
+            ?? orderedItems.firstIndex(matching: item.tag)
+        else {
             return nil
         }
 
@@ -270,7 +347,9 @@ extension MenuBarItemManager {
             guard candidate.canBeHidden else {
                 return false
             }
-            return itemCache.address(for: candidate.tag)?.section == section
+            let candidateSection = itemCache.address(for: candidate.tag)?.section
+                ?? Self.geometricSection(for: candidate, in: orderedItems)
+            return candidateSection == section
         })
 
         let anchors = LayoutSolver.returnAnchors(
@@ -309,8 +388,10 @@ extension MenuBarItemManager {
             (items.first(matching: .alwaysHiddenControlItem) ?? items.first(matching: .hiddenControlItem))
                 .map { .leftOfItem($0) }
         case .visible:
-            // Visible items are never temporarily shown.
-            nil
+            // Notch-swallowed visible items can be temporarily revealed next to
+            // an on-screen anchor; if both neighbors vanish, return right of the
+            // visible control item (leftmost visible slot).
+            items.first(matching: .visibleControlItem).map { .rightOfItem($0) }
         }
     }
 
@@ -465,28 +546,101 @@ extension MenuBarItemManager {
             }
         }
 
-        let items = await MenuBarItem.getMenuBarItems(on: resolvedDisplayID, option: .activeSpace)
+        let clickScreen = NSScreen.screens.first { $0.displayID == resolvedDisplayID }
+        let clickItems = await MenuBarItem.getMenuBarItems(on: resolvedDisplayID, option: .activeSpace)
+        let clickAnchor = LayoutSolver.temporaryShowAnchor(
+            forItemTag: item.tag,
+            itemWidth: item.bounds.width,
+            in: clickItems,
+            auxiliaryTopRightMinX: clickScreen?.auxiliaryTopRightArea?.minX
+        )
 
-        var item = item
-        let remappedItem = MenuBarItemManager.remappedItem(for: item, in: items)
-        if remappedItem.tag != item.tag {
-            MenuBarItemManager.diagLog.info(
-                "temporarilyShow: re-mapped stale \(item.logString) to \(remappedItem.logString) via windowID"
-            )
-            item = remappedItem
+        var moveDisplayID = resolvedDisplayID
+        var moveItem = MenuBarItemManager.remappedItem(for: item, in: clickItems)
+        var resolvedReturnInfo = getReturnDestination(for: moveItem, in: clickItems, section: originalSection)
+        var moveAnchor = clickAnchor
+
+        // On a notched secondary display, macOS omits notch-swallowed items
+        // (and often the hidden divider) from that display's menu bar list.
+        // Fall back to another connected display that renders the item and its
+        // section neighbors; moving it there updates the shared global order so
+        // it appears right on `resolvedDisplayID` beside `clickAnchor`.
+        let clickDisplayHasHiddenControl = clickItems.first(matching: .hiddenControlItem) != nil
+        let needsCrossDisplayMove = resolvedReturnInfo == nil
+            || !clickItems.contains(where: { $0.windowID == moveItem.windowID })
+            || (originalSection != .visible && !clickDisplayHasHiddenControl)
+        if needsCrossDisplayMove {
+            let liveOrigin = Bridging.getWindowBounds(for: item.windowID) ?? item.bounds
+            let mainDisplayID = CGMainDisplayID()
+            let otherDisplayIDs = NSScreen.screens
+                .map(\.displayID)
+                .filter { $0 != resolvedDisplayID }
+                .sorted { lhs, rhs in
+                    let lhsContains = CGDisplayBounds(lhs).intersects(liveOrigin)
+                    let rhsContains = CGDisplayBounds(rhs).intersects(liveOrigin)
+                    if lhsContains != rhsContains { return lhsContains }
+                    if lhs == mainDisplayID { return true }
+                    if rhs == mainDisplayID { return false }
+                    return lhs < rhs
+                }
+
+            for candidateDisplayID in otherDisplayIDs {
+                let candidateItems = await MenuBarItem.getMenuBarItems(
+                    on: candidateDisplayID,
+                    option: .activeSpace
+                )
+                guard let candidateItem = LayoutSolver.crossDisplayMatch(
+                    for: item,
+                    in: candidateItems
+                ) else {
+                    continue
+                }
+                guard let candidateReturnInfo = getReturnDestination(
+                    for: candidateItem,
+                    in: candidateItems,
+                    section: originalSection
+                ) else {
+                    continue
+                }
+
+                let mappedAnchor: MenuBarItem? = if let clickAnchor {
+                    LayoutSolver.crossDisplayMatch(for: clickAnchor, in: candidateItems)
+                } else {
+                    nil
+                }
+                let fallbackAnchor = mappedAnchor ?? LayoutSolver.temporaryShowAnchor(
+                    forItemTag: candidateItem.tag,
+                    itemWidth: candidateItem.bounds.width,
+                    in: candidateItems,
+                    auxiliaryTopRightMinX: nil
+                )
+                guard let candidateAnchor = fallbackAnchor else { continue }
+
+                moveDisplayID = candidateDisplayID
+                moveItem = candidateItem
+                resolvedReturnInfo = candidateReturnInfo
+                moveAnchor = candidateAnchor
+                MenuBarItemManager.diagLog.info(
+                    "temporarilyShow: routing move for \(item.logString) via display \(candidateDisplayID) (click display \(resolvedDisplayID)), anchor=\(candidateAnchor.logString)"
+                )
+                break
+            }
         }
+
+        if moveItem.tag != item.tag {
+            MenuBarItemManager.diagLog.info(
+                "temporarilyShow: re-mapped stale \(item.logString) to \(moveItem.logString)"
+            )
+        }
+        let item = moveItem
         let tagIdentifier = item.tag.tagIdentifier
 
-        guard let returnInfo = getReturnDestination(for: item, in: items, section: originalSection) else {
-            MenuBarItemManager.diagLog.error("No return destination for \(item.logString) on display \(resolvedDisplayID)")
+        guard let returnInfo = resolvedReturnInfo else {
+            MenuBarItemManager.diagLog.error("No return destination for \(item.logString) on display \(resolvedDisplayID) (moveDisplay=\(moveDisplayID))")
             return .showFailed
         }
 
-        // Prefer left of the visible control item, else the first non-control item.
-        let visibleControl = items.first(matching: .visibleControlItem)
-        let targetItem = visibleControl ?? items.first(where: { !$0.isControlItem && $0.canBeHidden }) ?? items.first
-
-        guard let anchor = targetItem else {
+        guard let anchor = moveAnchor else {
             MenuBarItemManager.diagLog.warning("Not enough room or no anchor to show \(item.logString)")
             let alert = NSAlert()
             alert.messageText = String(localized: "Not enough room to show \"\(item.displayName)\"")
@@ -517,7 +671,9 @@ extension MenuBarItemManager {
             appState.hidEventManager.startAll()
         }
 
-        MenuBarItemManager.diagLog.debug("Temporarily showing \(item.logString) on display \(resolvedDisplayID)")
+        MenuBarItemManager.diagLog.debug(
+            "Temporarily showing \(item.logString) on display \(resolvedDisplayID) (moveDisplay=\(moveDisplayID), anchor=\(anchor.logString))"
+        )
 
         // Lets the fast path see when WindowServer applied the new position.
         let preMoveOrigin = Bridging.getWindowBounds(for: item.windowID)?.origin
@@ -529,7 +685,7 @@ extension MenuBarItemManager {
             try await move(
                 item: item,
                 to: moveDestination,
-                on: resolvedDisplayID,
+                on: moveDisplayID,
                 skipInputPause: true,
                 options: .init(isUserInitiated: true)
             )
@@ -562,6 +718,7 @@ extension MenuBarItemManager {
             sourcePID: item.sourcePID ?? item.ownerPID,
             interfacePIDs: Set([item.ownerPID, item.sourcePID].compactMap(\.self)),
             displayID: resolvedDisplayID,
+            moveDisplayID: moveDisplayID,
             returnDestination: returnInfo.destination,
             fallbackNeighbor: returnInfo.fallbackNeighbor,
             originalSection: originalSection
@@ -585,8 +742,34 @@ extension MenuBarItemManager {
             await waitForItemPositionToSettle(item: item)
         }
 
-        // Re-fetch so the click uses fresh bounds, not the pre-move struct.
-        let clickItem = await refreshedClickTarget(for: item, on: resolvedDisplayID)
+        // Re-fetch on `resolvedDisplayID` so the click opens the menu directly
+        // on the display the user clicked. For cross-display moves, poll briefly
+        // for macOS to materialize the item's window on `resolvedDisplayID`
+        // beside `clickAnchor`; fall back to `moveDisplayID` if it still does
+        // not render on `resolvedDisplayID`.
+        let preferredMaxX = clickAnchor?.bounds.minX
+        let clickItem: MenuBarItem
+        if moveDisplayID != resolvedDisplayID {
+            if let onClickDisplay = await waitForItemOnDisplay(
+                item,
+                on: resolvedDisplayID,
+                preferredMaxX: preferredMaxX,
+                timeout: .milliseconds(250)
+            ) {
+                clickItem = onClickDisplay
+            } else {
+                MenuBarItemManager.diagLog.warning(
+                    "temporarilyShow: \(item.logString) did not appear on display \(resolvedDisplayID) after move; falling back to display \(moveDisplayID)"
+                )
+                clickItem = await refreshedClickTarget(for: item, on: moveDisplayID)
+            }
+        } else {
+            clickItem = await refreshedClickTarget(
+                for: item,
+                on: resolvedDisplayID,
+                preferredMaxX: preferredMaxX
+            )
+        }
 
         if !fastPath {
             // Some apps (OneDrive) need more than a stable window position.
@@ -610,7 +793,16 @@ extension MenuBarItemManager {
             } catch {
                 MenuBarItemManager.diagLog.error("Error clicking item (first attempt): \(error); attempting fallback click")
 
-                let fallbackItem = await refreshedClickTarget(for: clickItem, on: resolvedDisplayID)
+                let fallbackItem: MenuBarItem
+                if let onClickDisplay = await liveClickTarget(
+                    for: clickItem,
+                    on: resolvedDisplayID,
+                    preferredMaxX: preferredMaxX
+                ) {
+                    fallbackItem = onClickDisplay
+                } else {
+                    fallbackItem = await refreshedClickTarget(for: item, on: moveDisplayID)
+                }
 
                 do {
                     let reaction = try await click(item: fallbackItem, with: mouseButton, skipInputPause: true)
@@ -771,7 +963,7 @@ extension MenuBarItemManager {
         var currentContexts = temporarilyShownItemContexts
         temporarilyShownItemContexts.removeAll()
 
-        let items = await MenuBarItem.getMenuBarItems(option: .activeSpace)
+        var itemsByDisplay = [CGDirectDisplayID: [MenuBarItem]]()
         var failedContexts = [TemporarilyShownItemContext]()
         // A context deferred for a hidden menu bar needs the timer even after
         // a forced rehide, whose callers don't always re-arm it.
@@ -803,7 +995,20 @@ extension MenuBarItemManager {
         }
 
         while let context = currentContexts.popLast() {
-            guard let item = items.first(matchingTag: context.tag, pid: context.sourcePID) else {
+            let items: [MenuBarItem]
+            if let cached = itemsByDisplay[context.moveDisplayID] {
+                items = cached
+            } else {
+                let fetched = await MenuBarItem.getMenuBarItems(
+                    on: context.moveDisplayID,
+                    option: .activeSpace
+                )
+                itemsByDisplay[context.moveDisplayID] = fetched
+                items = fetched
+            }
+            guard let item = items.first(matchingTag: context.tag, pid: context.sourcePID)
+                ?? items.first(where: { $0.windowID == context.tag.windowID })
+            else {
                 // The owning process is gone, so the item never comes back;
                 // drop it now instead of retrying for a dead icon. (#1149)
                 if context.sourcePID > 0, !Self.previousPIDIsLive(context.sourcePID) {
@@ -873,7 +1078,7 @@ extension MenuBarItemManager {
                 try await move(
                     item: item,
                     to: destination,
-                    on: context.displayID,
+                    on: context.moveDisplayID,
                     skipInputPause: true,
                     options: .init(isUserInitiated: true)
                 )

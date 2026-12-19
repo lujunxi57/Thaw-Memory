@@ -19,19 +19,16 @@ import Testing
 @MainActor
 @Suite("Menu bar item failure ledger", .serialized)
 final class MenuBarItemFailureLedgerTests {
-    private let savedValue: Any?
-    private let savedBuildValue: Any?
+    private let savedValue: [String: Double]?
+    private let savedBuildValue: String?
 
     init() {
-        savedValue = Defaults.object(forKey: .unresponsiveMenuBarItems)
-        savedBuildValue = Defaults.object(forKey: .unresponsiveMenuBarItemsBuild)
+        savedValue = Defaults.dictionary(forKey: .unresponsiveMenuBarItems) as? [String: Double]
+        savedBuildValue = Defaults.string(forKey: .unresponsiveMenuBarItemsBuild)
         Defaults.removeObject(forKey: .unresponsiveMenuBarItems)
         Defaults.removeObject(forKey: .unresponsiveMenuBarItemsBuild)
     }
 
-    /// Isolated so the non-Sendable snapshot is reachable here; the suite is
-    /// already @MainActor.
-    @MainActor
     deinit {
         if let savedValue {
             Defaults.set(savedValue, forKey: .unresponsiveMenuBarItems)

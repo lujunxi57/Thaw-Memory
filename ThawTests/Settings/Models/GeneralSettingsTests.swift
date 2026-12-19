@@ -45,20 +45,24 @@ final class GeneralSettingsTests {
         .showDockIconWithSettings,
     ]
 
-    private let savedDefaults: [Defaults.Key: Any?]
+    private let savedDefaults: Data
+    private let keys = touchedKeys
 
-    init() {
-        savedDefaults = Dictionary(
-            uniqueKeysWithValues: Self.touchedKeys.map { ($0, Defaults.object(forKey: $0)) }
+    init() throws {
+        let snapshot = Dictionary(
+            uniqueKeysWithValues: Self.touchedKeys.compactMap { key in
+                Defaults.object(forKey: key).map { (key.rawValue, $0) }
+            }
         )
+        savedDefaults = try PropertyListSerialization.data(fromPropertyList: snapshot, format: .binary, options: 0)
     }
 
-    /// Isolated so the non-Sendable snapshot is reachable here; the suite is
-    /// already @MainActor.
-    @MainActor
     deinit {
-        for (key, value) in savedDefaults {
-            if let value {
+        guard let snapshot = try? PropertyListSerialization.propertyList(from: savedDefaults, format: nil) as? [String: Any] else {
+            return
+        }
+        for key in keys {
+            if let value = snapshot[key.rawValue] {
                 Defaults.set(value, forKey: key)
             } else {
                 Defaults.removeObject(forKey: key)

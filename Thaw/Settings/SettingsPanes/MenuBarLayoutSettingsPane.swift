@@ -50,7 +50,13 @@ struct MenuBarLayoutSettingsPane: View {
     }
 
     private var layoutSectionsCard: some View {
-        IceSection("Sections") {
+        @Bindable var displays = appState.settings.displaySettings
+        return IceSection("Sections") {
+            Toggle("layout.adaptiveBar.title", isOn: $displays.adaptiveBarPresentation)
+                .annotation {
+                    Text("layout.adaptiveBar.detail")
+                        .padding(.trailing, 75)
+                }
             Toggle(
                 "Enable the always-hidden section",
                 isOn: $advancedSettings.enableAlwaysHiddenSection

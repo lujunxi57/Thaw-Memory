@@ -171,6 +171,7 @@ nonisolated enum MenuBarGlassStyle: Int, CaseIterable, Codable, Hashable {
     /// Clear glass effect.
     case clear = 1
 
+    #if compiler(>=6.2)
     @available(macOS 26.0, *)
     var nsGlassStyle: NSGlassEffectView.Style {
         switch self {
@@ -178,6 +179,7 @@ nonisolated enum MenuBarGlassStyle: Int, CaseIterable, Codable, Hashable {
         case .clear: .clear
         }
     }
+    #endif
 
     var localized: LocalizedStringKey {
         switch self {

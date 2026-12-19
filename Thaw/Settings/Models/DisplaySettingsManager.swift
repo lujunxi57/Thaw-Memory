@@ -21,6 +21,14 @@ final class DisplaySettingsManager {
     @ObservationIgnored
     let diagLog = DiagLog(category: "DisplaySettingsManager")
 
+    /// This override leaves each display's configured mode and spacing intact.
+    var adaptiveBarPresentation = Defaults.DefaultValue.adaptiveBarPresentation {
+        didSet {
+            guard oldValue != adaptiveBarPresentation else { return }
+            Defaults.set(adaptiveBarPresentation, forKey: .adaptiveBarPresentation)
+        }
+    }
+
     /// Per-display configurations, keyed by display UUID string.
     ///
     /// didSet persists the value and re-derives the active display's
@@ -197,6 +205,7 @@ final class DisplaySettingsManager {
                 diagLog.error("Failed to decode known display cache: \(error)")
             }
         }
+        Defaults.ifPresent(key: .adaptiveBarPresentation, assign: &adaptiveBarPresentation)
         Defaults.ifPresent(key: .confirmSpacingRelaunch, assign: &confirmSpacingRelaunch)
         if let raw = Defaults.string(forKey: .unconfirmedSpacingProfileScope),
            let scope = SpacingProfileSaveScope(rawValue: raw)
@@ -210,7 +219,6 @@ final class DisplaySettingsManager {
         }
     }
 
-    @MainActor
     deinit {
         // Combine cancellables tear down automatically; the async-algorithms
         // screen-parameters task is manually owned, so cancel it here. Ending
@@ -632,7 +640,7 @@ final class DisplaySettingsManager {
 
     /// Whether the Thaw Bar is enabled for the given display.
     func useIceBar(for displayID: CGDirectDisplayID) -> Bool {
-        configuration(for: displayID).useIceBar
+        !adaptiveBarPresentation && configuration(for: displayID).useIceBar
     }
 
     /// Whether the always-hidden section alone opens in the Thaw Bar on the
@@ -658,7 +666,7 @@ final class DisplaySettingsManager {
 
     /// Whether hidden items should always be shown for the given display.
     func alwaysShowHiddenItems(for displayID: CGDirectDisplayID) -> Bool {
-        configuration(for: displayID).alwaysShowHiddenItems
+        !adaptiveBarPresentation && configuration(for: displayID).alwaysShowHiddenItems
     }
 
     /// Whether any connected display has the Thaw Bar enabled.
@@ -668,7 +676,7 @@ final class DisplaySettingsManager {
 
     /// Whether any connected display has "Always show hidden items" enabled.
     var isAlwaysShowEnabledOnAnyDisplay: Bool {
-        configurations.values.contains { $0.alwaysShowHiddenItems }
+        !adaptiveBarPresentation && configurations.values.contains { $0.alwaysShowHiddenItems }
     }
 
     // MARK: - Mutation (Immutable Pattern)

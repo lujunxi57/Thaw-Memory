@@ -67,10 +67,11 @@ extension MenuBarItemManager {
             return value
         }
 
+        @MainActor
         func run<Value>(
             maximum: Duration,
             repeating count: Int = 1,
-            operation: (Duration) async throws -> Value
+            operation: @MainActor (Duration) async throws -> Value
         ) async throws -> Value {
             let allowance = try timeout(for: maximum, repeating: count)
             do {
@@ -534,7 +535,7 @@ extension MenuBarItemManager {
 
         // A synthetic Cmd-drag tears down an open menu. Wait briefly, then give up.
         var menuWaitAttempts = 0
-        while await isAnyMenuBarItemMenuOpen() {
+        while await isAnyMenuBarItemMenuOpen(excludingItemWindowIDs: [item.windowID]) {
             guard options.shouldProceed?() ?? true else {
                 throw EventError.moveSuperseded(item)
             }

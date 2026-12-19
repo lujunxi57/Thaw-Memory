@@ -189,6 +189,13 @@ struct MenuBarSectionNameTests {
                 hideDockIconWhenToggling: true
             )
         )
+        #expect(
+            !MenuBarSection.allowsHidingApplicationMenus(
+                hideApplicationMenus: true,
+                hideDockIconWhenToggling: false,
+                adaptiveBarPresentation: true
+            )
+        )
     }
 
     @Test("Hiding the Dock icon falls back to the Thaw Bar instead of hiding app menus")
@@ -233,5 +240,51 @@ struct MenuBarSectionNameTests {
         )
 
         #expect(width == 676)
+    }
+
+    // MARK: - Notch-swallowed visible items
+
+    @Test("Swallowed visible items force the Thaw Bar when both toggles are on")
+    func swallowedVisibleItemsForceIceBar() {
+        #expect(
+            MenuBarSection.forcesIceBarForNotchSwallowedItems(
+                overflowEnabled: true,
+                useThawBarOnOverflow: true,
+                hasSwallowedVisibleItems: true
+            )
+        )
+    }
+
+    @Test("No swallowed visible items leaves presentation to the display setting")
+    func noSwallowedVisibleItemsDoesNotForceIceBar() {
+        #expect(
+            !MenuBarSection.forcesIceBarForNotchSwallowedItems(
+                overflowEnabled: true,
+                useThawBarOnOverflow: true,
+                hasSwallowedVisibleItems: false
+            )
+        )
+    }
+
+    @Test("The overflow toggle wins over swallowed visible items")
+    func swallowedVisibleItemsRespectOverflowToggle() {
+        #expect(
+            !MenuBarSection.forcesIceBarForNotchSwallowedItems(
+                overflowEnabled: false,
+                useThawBarOnOverflow: true,
+                hasSwallowedVisibleItems: true
+            )
+        )
+    }
+
+    @Test("The Thaw Bar-on-overflow toggle wins over swallowed visible items")
+    func swallowedVisibleItemsRespectThawBarToggle() {
+        #expect(
+            !MenuBarSection.forcesIceBarForNotchSwallowedItems(
+                overflowEnabled: true,
+                useThawBarOnOverflow: false,
+                hasSwallowedVisibleItems: true
+            )
+        )
     }
 }

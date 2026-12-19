@@ -26,8 +26,11 @@ final class MenuBarSection {
     /// A Boolean value that indicates whether the Thaw Bar should be used
     /// on the current active display.
     private var useIceBar: Bool {
+        usesIceBar(on: screenForIceBar)
+    }
+
+    private func usesIceBar(on screen: NSScreen?) -> Bool {
         guard let appState else { return false }
-        let screen = screenForIceBar
         let displayID = screen?.displayID ?? CGMainDisplayID()
         let displaySettings = appState.settings.displaySettings
         if Self.usesThawBar(
@@ -41,6 +44,11 @@ final class MenuBarSection {
             settings: appState.settings.advanced,
             hasEjectedItems: appState.itemManager.hasNotchOverflowEjectedItems
         )
+            || Self.forcesIceBarForNotchSwallowedItems(
+                settings: appState.settings.advanced,
+                hasSwallowedVisibleItems: appState.itemManager
+                    .hasNotchSwallowedVisibleItems(on: displayID)
+            )
     }
 
     @MainActor
@@ -52,6 +60,18 @@ final class MenuBarSection {
             overflowEnabled: settings.enableMenuBarItemOverflow,
             useThawBarOnOverflow: settings.useThawBarOnNotchOverflow,
             hasEjectedItems: hasEjectedItems
+        )
+    }
+
+    @MainActor
+    private static func forcesIceBarForNotchSwallowedItems(
+        settings: AdvancedSettings,
+        hasSwallowedVisibleItems: Bool
+    ) -> Bool {
+        forcesIceBarForNotchSwallowedItems(
+            overflowEnabled: settings.enableMenuBarItemOverflow,
+            useThawBarOnOverflow: settings.useThawBarOnNotchOverflow,
+            hasSwallowedVisibleItems: hasSwallowedVisibleItems
         )
     }
 
@@ -79,16 +99,29 @@ final class MenuBarSection {
     private func presentationMode(on screen: NSScreen) -> PresentationMode {
         guard let appState else { return .iceBar }
         let appMenuFrame = screen.getApplicationMenuFrame()
+        let notchFrame = screen.frameOfNotch
+        let itemsWidth = totalItemsWidthToShow()
+        let inlineWidth = Self.usableInlineWidth(
+            from: appMenuFrame?.maxX,
+            screenFrameMinX: screen.frame.minX,
+            screenVisibleMaxX: screen.visibleFrame.maxX,
+            notchFrame: notchFrame
+        )
+        diagLog.debug(
+            "presentation geometry: display=\(screen.displayID) itemsWidth=\(itemsWidth) " +
+                "inlineWidth=\(inlineWidth) notch=\(String(describing: notchFrame))"
+        )
 
         return Self.presentationMode(
-            totalItemsWidth: totalItemsWidthToShow(),
+            totalItemsWidth: itemsWidth,
             appMenuRightEdge: appMenuFrame?.maxX,
             screenFrameMinX: screen.frame.minX,
             screenVisibleMaxX: screen.visibleFrame.maxX,
-            notchFrame: screen.frameOfNotch,
+            notchFrame: notchFrame,
             allowHidingApplicationMenus: Self.allowsHidingApplicationMenus(
                 hideApplicationMenus: appState.settings.advanced.hideApplicationMenus,
-                hideDockIconWhenToggling: false
+                hideDockIconWhenToggling: false,
+                adaptiveBarPresentation: appState.settings.displaySettings.adaptiveBarPresentation
             )
         )
     }
@@ -208,6 +241,11 @@ final class MenuBarSection {
                 settings: appState.settings.advanced,
                 hasEjectedItems: appState.itemManager.hasNotchOverflowEjectedItems
             )
+            || Self.forcesIceBarForNotchSwallowedItems(
+                settings: appState.settings.advanced,
+                hasSwallowedVisibleItems: appState.itemManager
+                    .hasNotchSwallowedVisibleItems(on: activeScreen.displayID)
+            )
 
         // only apply alwaysShowHiddenItems when mouse + active menu bar on same screen
         let alwaysShow: Bool = if let menuBarScreen = NSScreen.screenWithActiveMenuBar,
@@ -236,12 +274,13 @@ final class MenuBarSection {
             return
         }
 
-        let shouldUseIceBarBasedOnSettings = useIceBar
+        let screen = screenForIceBar
+        let shouldUseIceBarBasedOnSettings = usesIceBar(on: screen)
 
         var preferredPresentationMode: PresentationMode
         if shouldUseIceBarBasedOnSettings {
             preferredPresentationMode = .iceBar
-        } else if let screen = screenForIceBar {
+        } else if let screen {
             preferredPresentationMode = presentationMode(on: screen)
             // Hiding app menus activates Thaw, and activating in a fullscreen
             // space makes macOS hide the menu bar (FB13544993). Use the Thaw
@@ -264,6 +303,10 @@ final class MenuBarSection {
         } else {
             preferredPresentationMode = .inline
         }
+        diagLog.notice(
+            "presentationMode=\(preferredPresentationMode) display=\(screen?.displayID ?? 0) " +
+                "section=\(name.rawValue) adaptive=\(appState?.settings.displaySettings.adaptiveBarPresentation == true)"
+        )
 
         if preferredPresentationMode == .iceBar {
             // Collapse the hidden control items, but still update the visible
@@ -278,7 +321,7 @@ final class MenuBarSection {
                 section.updateControlItemState(for: nil)
             }
 
-            if let screen = screenForIceBar {
+            if let screen {
                 switch name {
                 case .visible, .hidden:
                     menuBarManager.iceBarPanel.show(

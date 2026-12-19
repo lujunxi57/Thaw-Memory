@@ -128,7 +128,9 @@ nonisolated enum ScreenCapture {
     ///
     /// @concurrent because the capture is synchronous and nonisolated alone
     /// stays on the caller's actor (SE-0461), which would block the main thread.
+    #if compiler(>=6.2)
     @concurrent
+    #endif
     private static func captureWindowsBeforeMacOS26(with windowIDs: [CGWindowID], screenBounds: CGRect?, option: CGWindowImageOption) async -> CGImage? {
         // With nil bounds the window server sizes the capture from other
         // apps' windows, which the #759 guard in captureWindowsImage never

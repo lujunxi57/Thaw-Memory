@@ -7,6 +7,7 @@
 
 import Foundation
 
+#if compiler(>=6.2)
 if #available(macOS 26.0, *) {
     Listener.shared.activate()
     while true {
@@ -17,3 +18,6 @@ if #available(macOS 26.0, *) {
 } else {
     Listener.shared.runLegacyMain()
 }
+#else
+Listener.shared.runLegacyMain()
+#endif

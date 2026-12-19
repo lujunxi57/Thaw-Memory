@@ -105,6 +105,10 @@ extension MenuBarItemManager {
             "cacheItemsRegardless: entering (skipRecentMoveCheck=\(skipRecentMoveCheck), hasCurrentItemWindowIDs=\(currentItemWindowIDs != nil), resolveSourcePID=\(resolveSourcePID), reuseCachedIdentities=\(reuseCachedIdentities), skipSavedLayoutApply=\(skipSavedLayoutApply), suppressAutomaticMoves=\(suppressAutomaticMoves), suppressSavedOrderPersistence=\(suppressSavedOrderPersistence), bypassSavedLayoutCooldown=\(bypassSavedLayoutCooldown), forcePersistSavedOrder=\(forcePersistSavedOrder))"
         )
 
+        // Runs on every exit, including the early returns below: the Thaw Bar
+        // decides whether a notched display swallowed visible items from this.
+        defer { Task { [weak self] in await self?.refreshNotchSwallowedVisibleItems() } }
+
         guard skipRecentMoveCheck || !lastMoveOperationOccurred(within: .seconds(1)) else {
             MenuBarItemManager.diagLog.debug("Skipping menu bar item cache due to recent item movement")
             return
@@ -712,6 +716,7 @@ extension MenuBarItemManager {
                         snapshotIsCurrent("early saved-layout apply preflight")
                     }
                 )
+                lastSavedLayoutApplyWasBlocked = !didApply
                 // Only a real dispatch spends the one attempt.
                 if didApply {
                     didAttemptEarlySavedLayoutApply = true
@@ -755,6 +760,7 @@ extension MenuBarItemManager {
                     snapshotIsCurrent("saved-layout apply preflight")
                 }
             )
+            lastSavedLayoutApplyWasBlocked = !didApplySavedLayout
             if didApplySavedLayout {
                 // This pass leaves its publish to the apply. An apply that
                 // returned before moving anything schedules no refresh.

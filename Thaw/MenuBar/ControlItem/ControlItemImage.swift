@@ -64,7 +64,9 @@ nonisolated extension ControlItemImage {
 
 extension ControlItemImage {
     /// Cached so nsImage(for:) doesn't redraw on every call.
+    @MainActor
     private enum StaticBuiltins {
+        @MainActor
         enum Chevron {
             private static func chevron(size: CGSize, lineWidth: CGFloat) -> NSImage {
                 let image = NSImage(size: size, flipped: false) { bounds in

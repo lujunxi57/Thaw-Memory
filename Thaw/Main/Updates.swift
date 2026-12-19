@@ -305,7 +305,7 @@ extension UpdatesManager: SPUUpdaterDelegate {
 
 // MARK: UpdatesManager: SPUStandardUserDriverDelegate
 
-extension UpdatesManager: @MainActor SPUStandardUserDriverDelegate {
+extension UpdatesManager: @preconcurrency SPUStandardUserDriverDelegate {
     var supportsGentleScheduledUpdateReminders: Bool {
         true
     }

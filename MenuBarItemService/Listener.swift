@@ -101,6 +101,7 @@ final nonisolated class Listener: @unchecked Sendable {
     /// Before macOS 26 the listener stays down: each item window belongs to its
     /// source app, so nothing needs the service.
     func activate() {
+        #if compiler(>=6.2)
         guard xpcListener == nil else {
             diagLog.notice("Listener is already active")
             return
@@ -126,6 +127,9 @@ final nonisolated class Listener: @unchecked Sendable {
         } catch {
             diagLog.error("Failed to activate listener with error \(error)")
         }
+        #else
+        diagLog.notice("Listener: not activating before macOS 26")
+        #endif
     }
 
     func cancel() {

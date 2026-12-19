@@ -52,9 +52,11 @@ final class HIDEventManager {
 
     /// Task observing GeneralSettings.showOnHover, `AdvancedSettings.
     /// showMenuBarTooltips, and DisplaySettingsManager.configurations`.
+    @ObservationIgnored
     private var hoverSettingsObservationTask: Task<Void, Never>?
 
     /// Task observing itemManager.itemCache.
+    @ObservationIgnored
     private var itemCacheWindowBoundsObservationTask: Task<Void, Never>?
 
     /// Timer that periodically checks whether the event tap is still
@@ -90,6 +92,13 @@ final class HIDEventManager {
 
     /// The deadline for the temporary show-on-click protection region.
     private var showOnClickGuardDeadline: ContinuousClock.Instant?
+
+    /// Last show-on-click mouse-down, used to tell a real double click from a
+    /// repeated single click. macOS's own clickCount keeps counting past the
+    /// interval the guard is armed for, which routed plain clicks to
+    /// always-hidden.
+    private var lastShowOnClickAt: ContinuousClock.Instant?
+    private var lastShowOnClickLocation: CGPoint?
 
     /// The temporary protected region around the first click that revealed
     /// hidden items. Clicks inside this region are intercepted until the
@@ -210,7 +219,17 @@ final class HIDEventManager {
             if !isAppMenuClick {
                 // Capture the click location synchronously from the event.
                 let clickLocation = NSEvent.mouseLocation
-                handleShowOnClick(appState: appState, screen: screen, clickLocation: clickLocation, modifierFlags: event.modifierFlags, isDoubleClick: event.clickCount > 1)
+                let isDoubleClick = Self.isGenuineShowOnClickDoubleClick(
+                    clickCount: event.clickCount,
+                    location: clickLocation,
+                    previousLocation: lastShowOnClickLocation,
+                    previousAt: lastShowOnClickAt,
+                    now: .now,
+                    interval: NSEvent.doubleClickInterval
+                )
+                lastShowOnClickAt = .now
+                lastShowOnClickLocation = clickLocation
+                handleShowOnClick(appState: appState, screen: screen, clickLocation: clickLocation, modifierFlags: event.modifierFlags, isDoubleClick: isDoubleClick)
                 handleSmartRehide(with: event, appState: appState, screen: screen)
             }
         case .rightMouseDown:
@@ -388,6 +407,15 @@ final class HIDEventManager {
         }
 
         guard isPointInsideShowOnClickGuardRegion(NSEvent.mouseLocation) else {
+            return event
+        }
+
+        // An empty always-hidden section must never swallow a click meant for
+        // the hidden section: the panel would replace a working reveal with
+        // "No items in this section".
+        let alwaysHiddenHasItems = appState.itemManager.itemCache[.alwaysHidden]
+            .contains { !$0.isControlItem }
+        guard Self.shouldRevealAlwaysHidden(hasItems: alwaysHiddenHasItems, isExplicit: true) else {
             return event
         }
 
@@ -702,11 +730,12 @@ final class HIDEventManager {
         dismissMenuBarTooltip()
     }
 
-    @MainActor
     deinit {
-        healthCheckTimer?.invalidate()
         hoverSettingsObservationTask?.cancel()
         itemCacheWindowBoundsObservationTask?.cancel()
+        MainActor.assumeIsolated {
+            healthCheckTimer?.invalidate()
+        }
     }
 }
 
@@ -811,8 +840,17 @@ extension HIDEventManager {
             return
         }
 
+        let alwaysHiddenHasItems = appState.itemManager.itemCache[.alwaysHidden]
+            .contains { !$0.isControlItem }
+
         if isDoubleClick {
             guard appState.settings.general.showOnDoubleClick else {
+                return
+            }
+            guard Self.shouldRevealAlwaysHidden(hasItems: alwaysHiddenHasItems, isExplicit: true) else {
+                // Nothing to show there: reveal the hidden section instead of
+                // replacing a working Thaw Bar with an empty one.
+                Task { appState.menuBarManager.section(withName: .hidden)?.toggle() }
                 return
             }
             Task {
@@ -829,10 +867,13 @@ extension HIDEventManager {
             }
 
             if modifierFlags.contains(.option) {
-                if let alwaysHiddenSection = appState.menuBarManager.section(withName: .alwaysHidden),
+                if Self.shouldRevealAlwaysHidden(hasItems: alwaysHiddenHasItems, isExplicit: true),
+                   let alwaysHiddenSection = appState.menuBarManager.section(withName: .alwaysHidden),
                    alwaysHiddenSection.isEnabled
                 {
                     Task { alwaysHiddenSection.toggle() }
+                } else {
+                    Task { appState.menuBarManager.section(withName: .hidden)?.toggle() }
                 }
                 return
             }
@@ -868,6 +909,39 @@ extension HIDEventManager {
                 Task { hiddenSection.toggle() }
             }
         }
+    }
+
+    /// A double click counts only when macOS reports `clickCount > 1` **and**
+    /// our own previous show-on-click landed within the double-click interval
+    /// at (nearly) the same spot.
+    ///
+    /// Click counts alone misfire with a long system interval: ordinary
+    /// repeated clicks opened always-hidden instead of toggling the hidden
+    /// section.
+    static nonisolated func isGenuineShowOnClickDoubleClick(
+        clickCount: Int,
+        location: CGPoint,
+        previousLocation: CGPoint?,
+        previousAt: ContinuousClock.Instant?,
+        now: ContinuousClock.Instant,
+        interval: TimeInterval,
+        maximumDistance: CGFloat = 12
+    ) -> Bool {
+        guard clickCount > 1 else { return false }
+        guard let previousAt, let previousLocation else { return false }
+        guard previousAt.duration(to: now) <= .seconds(interval) else { return false }
+        let dx = location.x - previousLocation.x
+        let dy = location.y - previousLocation.y
+        return (dx * dx + dy * dy) <= maximumDistance * maximumDistance
+    }
+
+    /// always-hidden is revealed only by an explicit gesture, and only when it
+    /// actually holds items.
+    static nonisolated func shouldRevealAlwaysHidden(
+        hasItems: Bool,
+        isExplicit: Bool
+    ) -> Bool {
+        hasItems && isExplicit
     }
 
     private func armShowOnClickGuard(screen: NSScreen, at clickLocation: CGPoint) {

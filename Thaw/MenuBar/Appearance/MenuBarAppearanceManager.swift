@@ -96,6 +96,7 @@ final class MenuBarAppearanceManager {
     ///
     /// _throttle(for:latest:) is not a typo: swift-async-algorithms 1.1.5
     /// only exposes the throttle under the underscored name.
+    @ObservationIgnored
     private var configurationPanelObservationTask: Task<Void, Never>?
 
     /// The currently managed menu bar overlay panels.
@@ -109,7 +110,6 @@ final class MenuBarAppearanceManager {
     /// The amount to inset the menu bar if called for by the configuration.
     let menuBarInsetAmount: CGFloat = 3.5
 
-    @MainActor
     deinit {
         configurationPanelObservationTask?.cancel()
     }

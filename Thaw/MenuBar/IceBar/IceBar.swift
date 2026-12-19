@@ -224,6 +224,21 @@ final class IceBarPanel: NSPanel {
             displayID: screen.displayID,
             section: section
         )
+
+        // Items this screen's notch swallowed have no window here, so they can
+        // never be captured on it. Restore their icons from whichever display
+        // still renders them instead of letting the Thaw Bar paint blanks.
+        let swallowedTags = (appState.itemManager.notchSwallowedVisibleItems[screen.displayID] ?? [])
+            .map(\.tag)
+        if !swallowedTags.isEmpty {
+            let restored = appState.imageCache.restoreSwallowedItemImages(
+                swallowedTags,
+                excluding: screen.displayID
+            )
+            diagLog.notice(
+                "show: restored \(restored)/\(swallowedTags.count) swallowed-item icon(s) from other displays"
+            )
+        }
         if switchedDisplay {
             colorManager.invalidateColorInfo()
             diagLog.notice(
@@ -245,6 +260,11 @@ final class IceBarPanel: NSPanel {
 
         updateOrigin(for: screen)
 
+        // Resolve the hosting view's intrinsic size before ordering front, or
+        // the panel opens at 0x0 and only grows on the first layout pass.
+        contentView?.layoutSubtreeIfNeeded()
+        resizeToContent()
+
         // After updating the origin, before showing.
         colorManager.updateAllProperties(with: frame, screen: screen)
 
@@ -252,12 +272,33 @@ final class IceBarPanel: NSPanel {
 
         let panelFrame = frame
         let targetDisplayID = screen.displayID
+        diagLog.notice(
+            "ordered panel window=\(windowNumber) display=\(self.screen?.displayID ?? 0) target=\(targetDisplayID) frame=\(panelFrame)"
+        )
+        if panelFrame.size == .zero {
+            diagLog.warning("ordered panel with a zero size; the hosting view has no intrinsic size yet")
+        }
         cacheTask?.cancel()
         cacheTask = Task { [weak appState, weak colorManager] in
             defer { openingCapture.isPending = false }
             guard let appState else { return }
 
             await colorManager?.refresh(with: panelFrame, screen: screen)
+
+            // Swallowed items render on another already-settled display, so
+            // recapture them immediately without waiting for this display's
+            // 500 ms control-item settle delay.
+            let initialSwallowed = appState.itemManager.notchSwallowedVisibleItems[targetDisplayID] ?? []
+            if !initialSwallowed.isEmpty {
+                let recaptured = await appState.imageCache.recaptureSwallowedItemImages(
+                    initialSwallowed,
+                    excluding: targetDisplayID
+                )
+                diagLog.notice(
+                    "show: recaptured \(recaptured)/\(initialSwallowed.count) swallowed-item icon(s) live"
+                )
+                guard !Task.isCancelled else { return }
+            }
 
             await appState.itemManager.rehideTemporarilyShownItems(force: true)
             guard !Task.isCancelled else { return }
@@ -269,10 +310,26 @@ final class IceBarPanel: NSPanel {
             guard !Task.isCancelled else { return }
             await appState.itemManager.cacheItemsIfNeeded()
             guard !Task.isCancelled else { return }
+            await appState.itemManager.refreshNotchSwallowedVisibleItems()
+            guard !Task.isCancelled else { return }
             await appState.imageCache.recaptureSection(
                 section,
                 preferredDisplayID: targetDisplayID
             )
+            guard !Task.isCancelled else { return }
+
+            let refreshedSwallowed = appState.itemManager.notchSwallowedVisibleItems[targetDisplayID] ?? []
+            if !refreshedSwallowed.isEmpty,
+               refreshedSwallowed.map(\.uniqueIdentifier) != initialSwallowed.map(\.uniqueIdentifier)
+            {
+                let recaptured = await appState.imageCache.recaptureSwallowedItemImages(
+                    refreshedSwallowed,
+                    excluding: targetDisplayID
+                )
+                diagLog.notice(
+                    "show: recaptured \(recaptured)/\(refreshedSwallowed.count) updated swallowed-item icon(s) live"
+                )
+            }
         }
     }
 
@@ -371,8 +428,21 @@ private struct IceBarContentView: View {
     let screen: NSScreen
     let section: MenuBarSection.Name
 
+    /// The section's own items plus the visible items this screen's notch
+    /// swallowed, so they stay reachable on a display that cannot fit them.
+    ///
+    /// On a display whose notch swallowed visible items, the visible section is
+    /// already on screen above the bar: drawing it again duplicates every icon.
+    /// There the bar carries only what the notch dropped.
+    ///
+    /// Nothing moves: the swallowed items keep their place in the saved layout
+    /// and on every other display.
     private var items: [MenuBarItem] {
-        itemManager.itemCache.managedItems(for: section)
+        MenuBarItemManager.thawBarItems(
+            section: section,
+            sectionItems: itemManager.itemCache.managedItems(for: section),
+            swallowed: itemManager.notchSwallowedVisibleItems[screen.displayID] ?? []
+        )
     }
 
     /// The menu bar's appearance unless the Thaw Bar has its own.
@@ -415,11 +485,11 @@ private struct IceBarContentView: View {
 
     private var itemSpacing: CGFloat {
         let offset = displaySettings.configuration(for: screen.displayID).itemSpacingOffset
-        return max(0, CGFloat(offset).rounded())
+        return max(IceBarIconSizing.minimumItemSpacing, CGFloat(offset).rounded())
     }
 
     private var horizontalPadding: CGFloat {
-        3
+        IceBarIconSizing.minimumHorizontalPadding
     }
 
     private var verticalPadding: CGFloat {
@@ -428,17 +498,21 @@ private struct IceBarContentView: View {
 
     private var contentHeight: CGFloat {
         let menuBarHeight = screen.getMenuBarHeightEstimate()
+        let base: CGFloat
         if configuration.shapeKind != .noShape, configuration.isInset, screen.hasNotch {
-            return menuBarHeight - appState.appearanceManager.menuBarInsetAmount * 2
+            base = menuBarHeight - appState.appearanceManager.menuBarInsetAmount * 2
+        } else {
+            base = menuBarHeight
         }
-        return menuBarHeight
+        // The floating bar has no notch to make room for, so a notched
+        // display's 43 pt menu bar must not set its height.
+        return IceBarIconSizing.compactBarHeight(forMenuBarHeight: base)
     }
 
     private var itemMaxHeight: CGFloat? {
-        // Raw menu bar height so icons keep native size; the clip shape trims
-        // overflow.
         let menuBarHeight = screen.getMenuBarHeightEstimate()
-        return menuBarHeight > 0 ? menuBarHeight : nil
+        guard menuBarHeight > 0 else { return nil }
+        return IceBarIconSizing.compactBarHeight(forMenuBarHeight: menuBarHeight)
     }
 
     /// Mirrors advanced.alwaysUseAppIconForMenuBarItems.
@@ -467,9 +541,12 @@ private struct IceBarContentView: View {
                     // No capture: reserve width for the square app icon.
                     return maxHeight * IceBarItemView.iconFallbackHeightRatio
                 }
-                let image = cachedImage.nsImage
+                let image = imageCache.compactImage(for: item.tag) ?? cachedImage.nsImage
                 guard image.size.height > 0 else { return image.size.width }
-                let scale = maxHeight / image.size.height
+                let scale = IceBarIconSizing.captureDisplayScale(
+                    intrinsicHeight: image.size.height,
+                    maxHeight: maxHeight
+                )
                 return image.size.width * scale
             }.max() ?? 0
         }
@@ -777,8 +854,9 @@ private struct IceBarItemView: View {
                         IceBarItemView.diagLog.error("leftClick: failed for \(item.logString): \(error)")
                     }
                 } else {
-                    // temporarilyShow owns the click and its fallback so
-                    // shownInterfaceWindow is always captured.
+                    // Both hidden items and notch-swallowed visible items go
+                    // through native temporarilyShow so their menus open
+                    // directly on `displayID` and rehide back to their saved slot.
                     let result = await itemManager.temporarilyShow(item: item, clickingWith: .left, on: displayID, fastPath: true)
                     let duration = Date.now.timeIntervalSince(clickStartTime)
                     IceBarItemView.diagLog.debug("leftClick: completed in \(Int(duration * 1000))ms (temp-show path, result=\(result))")
@@ -840,10 +918,14 @@ private struct IceBarItemView: View {
             return CGSize(width: side, height: side)
         }
 
-        // Scale both ways: captures can be oversized across mixed scale
-        // factors, or undersized under a notch menu bar.
-        let scale = maxHeight / intrinsic.height
-        return CGSize(width: intrinsic.width * scale, height: maxHeight)
+        // Shrink only. A 24 pt capture stretched into a notched display's
+        // 43 pt bar is a 1.79x upscale: blurry and out of proportion with the
+        // real menu bar above it.
+        let scale = IceBarIconSizing.captureDisplayScale(
+            intrinsicHeight: intrinsic.height,
+            maxHeight: maxHeight
+        )
+        return CGSize(width: intrinsic.width * scale, height: intrinsic.height * scale)
     }
 
     var body: some View {
@@ -853,9 +935,11 @@ private struct IceBarItemView: View {
             hasCapture: capturedImage != nil,
             prefersAppIcon: prefersAppIcon
         )
+        // Trim the transparent padding a notched display's capture carries,
+        // so the bar stays as compact as the icons it shows.
         let image = usesAppIcon
             ? MenuBarItemIconFallback.image(for: item)
-            : capturedImage?.nsImage
+            : (imageCache.compactImage(for: item.tag) ?? capturedImage?.nsImage)
         if let image {
             let size = targetSize(for: image, usesAppIcon: usesAppIcon)
             Image(nsImage: image)

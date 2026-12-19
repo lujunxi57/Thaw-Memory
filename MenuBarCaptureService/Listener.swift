@@ -194,6 +194,7 @@ final nonisolated class Listener: @unchecked Sendable {
         }
     }
 
+    #if compiler(>=6.2)
     @available(macOS 26.0, *)
     private func uncheckedActivateWithSameTeamRequirement() throws {
         xpcListener = try XPCListener(service: name, requirement: .isFromSameTeam()) { request in
@@ -213,6 +214,7 @@ final nonisolated class Listener: @unchecked Sendable {
             "Capture listener is active WITHOUT peer validation (ad-hoc/teamless build): any local process may connect"
         )
     }
+    #endif
 
     /// Serves connections through the C XPC API, which has a peer requirement
     /// before macOS 26. Never returns.
@@ -263,6 +265,7 @@ final nonisolated class Listener: @unchecked Sendable {
         xpc_connection_send_message(connection, reply)
     }
 
+    #if compiler(>=6.2)
     @available(macOS 26.0, *)
     func activate() {
         guard xpcListener == nil else {
@@ -279,6 +282,7 @@ final nonisolated class Listener: @unchecked Sendable {
             diagLog.error("Failed to activate capture listener with error \(error)")
         }
     }
+    #endif
 
     func cancel() {
         xpcListener.take()?.cancel()

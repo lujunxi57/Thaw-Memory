@@ -46,6 +46,7 @@ extension MenuBarItemManager {
         /// Our own NSStatusItem window IDs are authoritative; tag and title are
         /// startup fallbacks. On macOS 26 Control Center owns every item window
         /// and kCGWindowName can differ from the autosaveName.
+        @MainActor
         init?(
             items: inout [MenuBarItem],
             hiddenControlItemWindowID: CGWindowID? = nil,
@@ -200,6 +201,7 @@ extension MenuBarItemManager {
         /// Without an ID, match our PID plus canonical title, then plain tag.
         /// With the section off, a match is still taken out of the list but isn't returned:
         /// before macOS 26 a switched-off divider keeps its window.
+        @MainActor
         static func resolveAlwaysHidden(
             in items: inout [MenuBarItem],
             authoritativeWindowID: CGWindowID?,

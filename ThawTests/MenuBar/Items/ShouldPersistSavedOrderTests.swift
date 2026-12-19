@@ -19,6 +19,36 @@ struct ShouldPersistSavedOrderTests {
         #expect(LayoutSolver.shouldPersistSavedOrder(.init()))
     }
 
+    /// A restarted app's item lands leftmost, inside always-hidden, and the
+    /// apply that would move it back is blocked. Saving that bar rewrote the
+    /// remembered layout from an arrangement Thaw never produced.
+    @Test("A contradiction with the saved order blocks the save")
+    func unappliedSectionMismatchBlocks() {
+        #expect(!LayoutSolver.shouldPersistSavedOrder(
+            .init(
+                hasUnappliedSectionMismatch: true
+            )
+        ))
+    }
+
+    @Test("An unresolved order drift blocks the save")
+    func unresolvedOrderDriftBlocks() {
+        #expect(!LayoutSolver.shouldPersistSavedOrder(
+            .init(
+                hasUnresolvedOrderDrift: true
+            )
+        ))
+    }
+
+    @Test("A blocked apply that leaves the bar diverging blocks the save")
+    func blockedApplyWithDivergenceBlocks() {
+        #expect(!LayoutSolver.shouldPersistSavedOrder(
+            .init(
+                blockedApplyWithDivergence: true
+            )
+        ))
+    }
+
     /// The restore loop is moving items; intermediate states must not persist.
     @Test("A restore in flight blocks the save")
     func restoringItemOrderBlocks() {

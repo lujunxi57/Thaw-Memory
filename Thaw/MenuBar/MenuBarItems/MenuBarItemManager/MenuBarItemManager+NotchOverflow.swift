@@ -90,11 +90,102 @@ extension MenuBarItemManager {
         )
     }
 
+    /// Minimum interval between two notch-swallow readings.
+    private static let notchSwallowRefreshCooldown: TimeInterval = 1
+
     /// Minimum interval between two continuous rebalance passes.
     ///
     /// A pass moves items, which recaches and re-enters this path. Without the
     /// cooldown it loops when an ejection frees just enough room to want the item back.
     private static let notchRebalanceCooldown: TimeInterval = 3
+
+    /// Recomputes which visible items each notched display has swallowed.
+    ///
+    /// Read-only: nothing moves. Unlike rebalanceNotchOverflowIfNeeded this
+    /// covers notched displays that are not the main display, where ejecting
+    /// would strand items on every other screen. The Thaw Bar renders the
+    /// swallowed items instead, so they stay reachable without disturbing the
+    /// saved layout.
+    func refreshNotchSwallowedVisibleItems() async {
+        guard let appState else { return }
+
+        if let last = lastNotchSwallowRefreshAt,
+           Date.now.timeIntervalSince(last) < Self.notchSwallowRefreshCooldown
+        {
+            return
+        }
+        lastNotchSwallowRefreshAt = .now
+
+        let advanced = appState.settings.advanced
+        let visible = itemCache[.visible].filter { !$0.isControlItem }
+        let notchedScreens = NSScreen.screens.filter(\.hasNotch)
+
+        guard advanced.enableMenuBarItemOverflow,
+              advanced.useThawBarOnNotchOverflow,
+              !visible.isEmpty,
+              !notchedScreens.isEmpty
+        else {
+            if !notchSwallowedVisibleItems.isEmpty {
+                notchSwallowedVisibleItems = [:]
+            }
+            return
+        }
+
+        var updated = [CGDirectDisplayID: [MenuBarItem]]()
+        for screen in notchedScreens {
+            let onDisplay = await MenuBarItem.getMenuBarItems(
+                on: screen.displayID,
+                option: .onScreen
+            )
+            let swallowed = LayoutSolver.notchSwallowedVisibleItems(
+                visible: visible,
+                onDisplay: onDisplay,
+                nonVisible: itemCache[.hidden] + itemCache[.alwaysHidden]
+            )
+            if !swallowed.isEmpty {
+                updated[screen.displayID] = swallowed
+            }
+        }
+
+        // Compare by identifier: window IDs churn between cycles for one item.
+        let before = notchSwallowedVisibleItems.mapValues { $0.map(\.uniqueIdentifier) }
+        let after = updated.mapValues { $0.map(\.uniqueIdentifier) }
+        guard before != after else { return }
+
+        if !updated.isEmpty {
+            MenuBarItemManager.diagLog.info(
+                "Notch-swallowed visible items: " +
+                    updated.sorted { $0.key < $1.key }
+                        .map { "display \($0.key): \($0.value.map(\.uniqueIdentifier))" }
+                        .joined(separator: "; ")
+            )
+        }
+        notchSwallowedVisibleItems = updated
+    }
+
+    /// The items the Thaw Bar renders for a section on a display whose notch
+    /// swallowed visible items.
+    ///
+    /// The visible section is already on screen above the bar on that display,
+    /// so drawing it again duplicates every icon; the bar carries only what the
+    /// notch dropped. The hidden section keeps its own items and gains the
+    /// swallowed ones; the always-hidden section never gains them.
+    static nonisolated func thawBarItems(
+        section: MenuBarSection.Name,
+        sectionItems: [MenuBarItem],
+        swallowed: [MenuBarItem]
+    ) -> [MenuBarItem] {
+        guard section != .alwaysHidden else { return sectionItems }
+        guard !swallowed.isEmpty else { return sectionItems }
+        guard section != .visible else { return swallowed }
+
+        var seenWindowIDs = Set(sectionItems.map(\.windowID))
+        var seenIdentifiers = Set(sectionItems.map(\.uniqueIdentifier))
+        return sectionItems + swallowed.filter { item in
+            seenWindowIDs.insert(item.windowID).inserted
+                && seenIdentifiers.insert(item.uniqueIdentifier).inserted
+        }
+    }
 
     /// Ejects items that no longer fit beside the notch into the hidden
     /// section, independently of any profile.
@@ -311,8 +402,8 @@ extension MenuBarItemManager {
                     item: item,
                     to: .leftOfItem(controlItems.hidden),
                     options: .init(
-                        shouldBegin: shouldBeginBatchMove,
-                        didFinishWhileHoldingGate: didFinishBatchMove
+                        shouldBegin: { shouldBeginBatchMove() },
+                        didFinishWhileHoldingGate: { didFinishBatchMove() }
                     )
                 )
                 notchOverflowEjectedUIDs.insert(uid)

@@ -57,6 +57,7 @@ final class ControlItem {
     /// window before the intended control-item length is applied.
     static nonisolated let statusItemMaterializationLength: CGFloat = 1
 
+    @MainActor
     private final class StatusItemStorage {
         let statusItem: NSStatusItem
         let constraint: NSLayoutConstraint?
@@ -102,13 +103,21 @@ final class ControlItem {
             }
         }
 
-        @MainActor
-        deinit {
-            guard !isDisposed else {
-                return
+        #if compiler(>=6.2)
+        isolated deinit {
+            if !isDisposed {
+                removeStatusItem()
             }
-            removeStatusItem()
         }
+        #else
+        deinit {
+            MainActor.assumeIsolated {
+                if !isDisposed {
+                    removeStatusItem()
+                }
+            }
+        }
+        #endif
 
         /// Tears down the status item before a replacement is created at the
         /// same autosaveName. Left to deinit, the old item's removal would

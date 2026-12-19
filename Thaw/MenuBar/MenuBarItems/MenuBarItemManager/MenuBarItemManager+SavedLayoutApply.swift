@@ -41,6 +41,42 @@ extension MenuBarItemManager {
         return (exact, unambiguousBase)
     }
 
+    /// Compare in cache order and leave profiles and explicit edits in control.
+    private func savedOrderDrift(
+        items: [MenuBarItem],
+        controlItems: ControlItemPair
+    ) -> Bool {
+        guard activeProfileLayout == nil, temporarilyShownItemContexts.isEmpty,
+              !isResettingLayout, !hasPendingOrderEdit,
+              (Defaults.object(forKey: .automaticArrangementEnabled) as? Bool)
+                  ?? Defaults.DefaultValue.automaticArrangementEnabled
+        else { return false }
+
+        let excluded = notchOverflowEjectedUIDs.union(refusedMoveIdentifiers())
+        let bases = Set(items.map(\.tag.stableIdentifierBase))
+        let live = Set(items.map(\.uniqueIdentifier))
+        var context = CacheContext(controlItems: controlItems, displayID: itemCache.displayID)
+        var observed = [String: [String]]()
+        for item in items {
+            let id = item.uniqueIdentifier
+            guard item.isMovable, item.canBeHidden, !item.isControlItem,
+                  item.sourcePID != nil, !item.hasProvisionalIdentity,
+                  !item.isTransientControlCenterItem, !excluded.contains(id),
+                  !Self.isTriggerProtected(
+                      id,
+                      by: triggerControlledItemIdentifiers,
+                      knownBaseIdentifiers: bases,
+                      knownLiveIdentifiers: live
+                  ),
+                  let section = context.findSection(for: item)
+            else { continue }
+            observed[sectionKey(for: section), default: []].append(id)
+        }
+        return observed.contains { key, identifiers in
+            LayoutSolver.hasOrderDrift(saved: savedSectionOrder[key] ?? [], observed: identifiers)
+        }
+    }
+
     /// Whether any saved, movable item is in a different section than saved.
     ///
     /// Catches drift that keeps windowIDs (Stage Manager, third-party tools,
@@ -282,15 +318,8 @@ extension MenuBarItemManager {
             return false
         }
 
-        // Change gate, since this runs every tick. Two signals pass it.
-        // windowIDsChanged means an item disappeared (quit or relaunch);
-        // additions belong to relocateNewLeftmostItems, and recycled window IDs
-        // aren't covered. layoutDiverged means a saved item is in another
-        // section, which catches drift with stable windowIDs and cold boot for
-        // non-profile users.
-        //
-        // Divergence is only computed when needed, and must be seen twice (#723).
-        // windowIDsChanged is trustworthy and stays immediate.
+        // A disappearance is immediate. Otherwise confirm both section and
+        // relative-order drift on a second reading before moving anything.
         let currentWindowIDSet = Set(items.map(\.windowID))
         let previousWindowIDSet = Set(previousCycle.windowIDs)
         // Control Center Item-N windows churn IDs (Live Activities). They're never
@@ -301,11 +330,12 @@ extension MenuBarItemManager {
             previousDisplayID: previousCycle.displayID,
             currentDisplayID: currentDisplayID
         )
+        let orderDrift = savedOrderDrift(items: items, controlItems: controlItems)
         let layoutDiverged: Bool
         if windowIDsChanged {
             layoutDiverged = false
         } else {
-            let divergedNow = currentLayoutDivergesFromSaved(items: items, controlItems: controlItems)
+            let divergedNow = orderDrift || currentLayoutDivergesFromSaved(items: items, controlItems: controlItems)
             let now = ContinuousClock.now
             let decision = Self.confirmedDivergence(
                 divergedNow: divergedNow,
@@ -313,6 +343,15 @@ extension MenuBarItemManager {
                 now: now
             )
             pendingDivergenceObservedAt = decision.newPendingSince
+            if divergedNow, !decision.confirmed {
+                // A returning or misplaced app can keep its window ID until it quits.
+                // Confirm once even if the window list stops changing.
+                Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard let self, self.pendingDivergenceObservedAt == now else { return }
+                    await self.refreshCacheUntilCycleCompletes(options: .init())
+                }
+            }
             if divergedNow, !decision.confirmed {
                 MenuBarItemManager.diagLog.debug("applySavedLayout: divergence observed, awaiting confirmation on next cycle")
             } else if decision.confirmed {
@@ -340,8 +379,8 @@ extension MenuBarItemManager {
                 return false
             }
         }
-        // Discard the arm so it can't confirm a later, unrelated cycle.
-        pendingDivergenceObservedAt = nil
+        // A blocked restore must not teach the cache the misplaced order.
+        pendingDivergenceObservedAt = orderDrift ? .now : nil
 
         // resolvedIdentitiesOnly callers are exempt; they only touch resolved identities.
         let unresolvedSourcePIDCount = items.count { $0.sourcePID == nil }
@@ -355,7 +394,9 @@ extension MenuBarItemManager {
         }
 
         // A synthetic Cmd-drag would tear down an open menu. The gate stays armed.
-        let menuIsOpen = await isAnyMenuBarItemMenuOpen()
+        let menuIsOpen = await isAnyMenuBarItemMenuOpen(
+            excludingItemWindowIDs: Set(items.map(\.windowID))
+        )
         guard shouldBegin?() ?? true else {
             MenuBarItemManager.diagLog.debug(
                 "applySavedLayout: skipping, a user move superseded the snapshot during the menu check"
@@ -422,6 +463,8 @@ extension MenuBarItemManager {
 
         let trigger = if windowIDsChanged {
             "windowID change"
+        } else if orderDrift {
+            "relative order changed"
         } else if resolvedIdentitiesOnly {
             "layout divergence, resolved identities only"
         } else {
@@ -513,11 +556,12 @@ extension MenuBarItemManager {
         }
         defer { finishLayoutBatch(batchLease) }
 
+        pendingDivergenceObservedAt = nil
         let completionGenerationBeforeApply = bulkApplyCompletionGeneration
         let restorationIdentifiersAtDispatch = triggerLayoutRestorationItemIdentifiers
         // One-shot from sortSection's no-active-profile branch: honour the
         // sorted concealed-section order this apply instead of relaxing it.
-        let enforceConcealed = enforceConcealedSectionOrderOnNextSavedApply
+        let enforceConcealed = enforceConcealedSectionOrderOnNextSavedApply || orderDrift
         enforceConcealedSectionOrderOnNextSavedApply = false
         await applyProfileLayout(
             ProfileLayoutSpec(

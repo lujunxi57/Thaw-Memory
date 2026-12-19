@@ -348,6 +348,240 @@ nonisolated enum LayoutSolver {
         overflowEnabled && activeScreenKnown && activeHasNotch && activeIsMainDisplay
     }
 
+    /// The visible-section items a display's notch has swallowed.
+    ///
+    /// macOS drops status items that do not fit right of the notch rather than
+    /// rendering them under it, so on that display the item has no on-screen
+    /// window at all while every other display still renders it. Matching
+    /// ignores the window ID, which differs per display for one and the same
+    /// item.
+    static nonisolated func notchSwallowedVisibleItems(
+        visible: [MenuBarItem],
+        onDisplay: [MenuBarItem],
+        nonVisible: [MenuBarItem] = []
+    ) -> [MenuBarItem] {
+        guard !visible.isEmpty else { return [] }
+        let candidates = visible.filter { !$0.isControlItem }
+        guard !candidates.isEmpty else { return [] }
+        guard !onDisplay.isEmpty else { return candidates }
+
+        // Control items and items of another section can render on this
+        // display too; pairing them against visible items would misalign
+        // everything to their right.
+        var pool = onDisplay.filter { !$0.isControlItem }
+        if !nonVisible.isEmpty {
+            let otherTags = nonVisible.map(\.tag)
+            pool.removeAll { item in
+                otherTags.contains { $0.matchesIgnoringWindowID(item.tag) }
+            }
+        }
+        guard !pool.isEmpty else { return candidates }
+
+        var matched = Set<String>()
+
+        // Exact identity first: the same tag or identifier is definitely there.
+        for item in candidates {
+            if let index = pool.firstIndex(where: {
+                $0.tag.matchesIgnoringWindowID(item.tag) || $0.uniqueIdentifier == item.uniqueIdentifier
+            }) {
+                pool.remove(at: index)
+                matched.insert(item.uniqueIdentifier)
+            }
+        }
+
+        // The copies macOS renders on another display lose the identity a
+        // cached item carries, so pair what is left by owner PID and width,
+        // right to left: the bar is right-aligned and the notch drops items
+        // from the left.
+        let widthTolerance: CGFloat = 2
+        let unmatched = candidates.filter { !matched.contains($0.uniqueIdentifier) }
+        for (pid, group) in Dictionary(grouping: unmatched, by: { $0.sourcePID ?? $0.ownerPID }) {
+            var poolForPID = pool.filter { ($0.sourcePID ?? $0.ownerPID) == pid }
+            guard !poolForPID.isEmpty else { continue }
+            for item in group.sorted(by: { $0.bounds.minX < $1.bounds.minX }).reversed() {
+                guard let index = poolForPID.firstIndex(where: { candidate in
+                    guard abs(candidate.bounds.width - item.bounds.width) <= widthTolerance else {
+                        return false
+                    }
+                    return !Self.isDifferentInstance(candidate, of: item)
+                }) else { continue }
+                poolForPID.remove(at: index)
+                matched.insert(item.uniqueIdentifier)
+            }
+        }
+
+        return candidates.filter { !matched.contains($0.uniqueIdentifier) }
+    }
+
+    /// Selects the anchor item to place a temporarily shown item to the left of.
+    ///
+    /// On non-notched displays (or notched displays with enough room left of the
+    /// visible control item), keeps upstream behavior: left of the visible
+    /// control item. On a full notched display where the visible control item is
+    /// swallowed or too close to the notch, picks the rightmost on-screen
+    /// movable/hideable anchor inside the right auxiliary area so the revealed
+    /// icon lands clearly visible on screen instead of behind the notch.
+    static nonisolated func temporaryShowAnchor(
+        forItemTag itemTag: MenuBarItemTag,
+        itemWidth: CGFloat,
+        in items: [MenuBarItem],
+        auxiliaryTopRightMinX: CGFloat?
+    ) -> MenuBarItem? {
+        let visibleControl = items.first(matching: .visibleControlItem)
+
+        guard let notchRightX = auxiliaryTopRightMinX else {
+            return visibleControl
+                ?? items.first(where: { !$0.isControlItem && $0.canBeHidden })
+                ?? items.first
+        }
+
+        if let visibleControl,
+           visibleControl.bounds.minX >= notchRightX,
+           visibleControl.bounds.minX - itemWidth >= notchRightX
+        {
+            return visibleControl
+        }
+
+        let ordered = items.sorted { $0.bounds.minX < $1.bounds.minX }
+        // Exclude Control Center modules (BentoBox on macOS 15 has title
+        // "BentoBox" rather than "BentoBox-0", and macOS restricts drops beside
+        // system Control Center slots) and require the anchor to be on screen.
+        let onScreenCandidates = ordered.filter { candidate in
+            !candidate.isControlItem
+                && candidate.isOnScreen
+                && candidate.canBeHidden
+                && candidate.isMovable
+                && candidate.tag.namespace != .controlCenter
+                && !candidate.tag.isBentoBox
+                && !candidate.tag.matchesIgnoringWindowID(itemTag)
+                && candidate.bounds.minX >= notchRightX
+        }
+
+        // Prefer the rightmost anchor with room to its left inside auxR.
+        if let rightmostWithRoom = onScreenCandidates.last(where: {
+            $0.bounds.minX - itemWidth >= notchRightX
+        }) {
+            return rightmostWithRoom
+        }
+        if let rightmost = onScreenCandidates.last {
+            return rightmost
+        }
+
+        // Fallback if only Control Center / non-hideable items are on screen right of notch.
+        let anyRightOfNotch = ordered.filter {
+            !$0.isControlItem
+                && $0.isOnScreen
+                && !$0.tag.isBentoBox
+                && $0.tag != .clock
+                && !$0.tag.matchesIgnoringWindowID(itemTag)
+                && $0.bounds.minX >= notchRightX
+        }
+        if let rightmostAny = anyRightOfNotch.last(where: { $0.bounds.minX - itemWidth >= notchRightX }) {
+            return rightmostAny
+        }
+
+        return anyRightOfNotch.last
+            ?? visibleControl
+            ?? ordered.first(where: { !$0.isControlItem && $0.canBeHidden })
+            ?? ordered.first
+    }
+
+    /// Finds the counterpart of `target` in `candidates` across displays.
+    ///
+    /// Prefers exact `windowID`, then `tag` + PID, then `(PID, width ±2pt)`.
+    /// When `preferredMaxX` is supplied (e.g., right after moving an item left
+    /// of an anchor), breaks same-PID same-width ties by picking the candidate
+    /// closest to the left of `preferredMaxX`.
+    static nonisolated func crossDisplayMatch(
+        for target: MenuBarItem,
+        in candidates: [MenuBarItem],
+        preferredMaxX: CGFloat? = nil,
+        widthTolerance: CGFloat = 2
+    ) -> MenuBarItem? {
+        if let exactWindow = candidates.first(where: { $0.windowID == target.windowID }) {
+            return exactWindow
+        }
+        let targetPID = target.sourcePID ?? target.ownerPID
+        if let exactTag = candidates.first(where: {
+            $0.tag.matchesIgnoringWindowID(target.tag)
+                && ($0.sourcePID ?? $0.ownerPID) == targetPID
+        }) {
+            return exactTag
+        }
+
+        let widthMatches = candidates.filter { candidate in
+            guard !candidate.isControlItem else { return false }
+            guard (candidate.sourcePID ?? candidate.ownerPID) == targetPID else { return false }
+            guard abs(candidate.bounds.width - target.bounds.width) <= widthTolerance else {
+                return false
+            }
+            return !isDifferentInstance(candidate, of: target)
+        }
+        guard !widthMatches.isEmpty else { return nil }
+        if widthMatches.count == 1 {
+            return widthMatches[0]
+        }
+
+        if let preferredMaxX {
+            let leftOfAnchor = widthMatches.filter { $0.bounds.maxX <= preferredMaxX + 4 }
+            if let closestLeft = leftOfAnchor.min(by: {
+                abs(preferredMaxX - $0.bounds.maxX) < abs(preferredMaxX - $1.bounds.maxX)
+            }) {
+                return closestLeft
+            }
+            return widthMatches.min(by: {
+                abs(preferredMaxX - $0.bounds.maxX) < abs(preferredMaxX - $1.bounds.maxX)
+            })
+        }
+
+        // Default tie-breaker: rightmost (mirrors right-aligned menu bar layout).
+        return widthMatches.max(by: { $0.bounds.minX < $1.bounds.minX })
+    }
+
+    /// Whether a same-width copy is another instance rather than this item's.
+    ///
+    /// Two same-titled siblings of one app are told apart by their instance
+    /// index. A copy that carries the same title but another index is that
+    /// sibling, not the item the notch dropped.
+    static nonisolated func isDifferentInstance(_ candidate: MenuBarItem, of item: MenuBarItem) -> Bool {
+        guard !item.tag.title.isEmpty, candidate.tag.title == item.tag.title else { return false }
+        return candidate.tag.instanceIndex != item.tag.instanceIndex
+    }
+
+    /// Whether any section's live order contradicts the saved order's relative
+    /// order for the identifiers both know.
+    static nonisolated func hasRelativeOrderDrift(
+        currentSections: [String: [String]],
+        savedOrder: [String: [String]]
+    ) -> Bool {
+        for (sectionKey, saved) in savedOrder {
+            guard let current = currentSections[sectionKey] else { continue }
+            if hasOrderDrift(saved: saved, observed: current) { return true }
+        }
+        return false
+    }
+
+    /// Whether the save gate must refuse because a divergence from the saved
+    /// order has not been resolved by a successful apply yet.
+    ///
+    /// A blocked apply blocks for as long as it stays blocked; an unresolvable
+    /// divergence blocks only for `grace`, so a bar Thaw genuinely cannot fix
+    /// still becomes the order of record. A pending user edit never blocks.
+    static nonisolated func shouldBlockSaveForUnresolvedDivergence(
+        hasDivergence: Bool,
+        firstSeenAt: ContinuousClock.Instant?,
+        now: ContinuousClock.Instant,
+        lastApplyWasBlocked: Bool,
+        hasPendingUserEdit: Bool,
+        grace: Duration = .seconds(30)
+    ) -> Bool {
+        guard hasDivergence else { return false }
+        guard !hasPendingUserEdit else { return false }
+        if lastApplyWasBlocked { return true }
+        guard let firstSeenAt else { return true }
+        return firstSeenAt.duration(to: now) < grace
+    }
+
     /// Whether the given menu bar items currently occupy more than one display.
     ///
     /// Global CoreGraphics coordinates. macOS migrates status items between
@@ -711,6 +945,17 @@ nonisolated enum LayoutSolver {
             profileOrder.filter(crossing.contains)
         }
         return positioned + crossing.subtracting(profileOrder).sorted()
+    }
+
+    /// Both lists use the cache's traversal order. A missing app or a new
+    /// icon must not change the relative order of the remaining known items.
+    static nonisolated func hasOrderDrift(saved: [String], observed: [String]) -> Bool {
+        guard saved.count > 1, observed.count > 1 else { return false }
+        let known = Set(saved)
+        let present = Set(observed)
+        guard known.count == saved.count, present.count == observed.count else { return false }
+        return !saved.lazy.filter { present.contains($0) }
+            .elementsEqual(observed.lazy.filter { known.contains($0) })
     }
 
     // MARK: - LCS reorder
@@ -1482,7 +1727,58 @@ nonisolated enum LayoutSolver {
             !gate.hasPendingDivergence &&
             !gate.hasUnfinishedMoveBatch &&
             !gate.isWithinMoveCooldown &&
-            !gate.menuBarDisplayChanged
+            !gate.menuBarDisplayChanged &&
+            !gate.hasUnappliedSectionMismatch &&
+            !gate.blockedApplyWithDivergence &&
+            !gate.hasUnresolvedOrderDrift
+    }
+
+    /// Identifiers the live sections place in a different section than the
+    /// saved order does.
+    static nonisolated func identifiersContradictingSavedOrder(
+        currentSections: [String: [String]],
+        savedOrder: [String: [String]]
+    ) -> Set<String> {
+        var savedSectionByIdentifier = [String: String]()
+        for (sectionKey, identifiers) in savedOrder {
+            for identifier in identifiers {
+                savedSectionByIdentifier[identifier] = sectionKey
+            }
+        }
+        var contradicting = Set<String>()
+        for (sectionKey, identifiers) in currentSections {
+            for identifier in identifiers {
+                guard let savedSection = savedSectionByIdentifier[identifier] else { continue }
+                if savedSection != sectionKey {
+                    contradicting.insert(identifier)
+                }
+            }
+        }
+        return contradicting
+    }
+
+    /// Whether the save gate must refuse because the live arrangement still
+    /// contradicts the saved order and nothing has resolved it.
+    ///
+    /// A blocked apply blocks for as long as it stays blocked; an unresolvable
+    /// contradiction blocks only for `grace`, so a bar Thaw genuinely cannot
+    /// fix still becomes the order of record. A pending user edit never blocks.
+    static nonisolated func shouldBlockSaveForUnappliedMismatch(
+        contradictingIdentifiers: Set<String>,
+        mismatchFirstSeenAt: ContinuousClock.Instant?,
+        now: ContinuousClock.Instant,
+        lastApplyWasBlocked: Bool,
+        hasPendingUserEdit: Bool,
+        grace: Duration = .seconds(30)
+    ) -> Bool {
+        shouldBlockSaveForUnresolvedDivergence(
+            hasDivergence: !contradictingIdentifiers.isEmpty,
+            firstSeenAt: mismatchFirstSeenAt,
+            now: now,
+            lastApplyWasBlocked: lastApplyWasBlocked,
+            hasPendingUserEdit: hasPendingUserEdit,
+            grace: grace
+        )
     }
 
     /// The signals shouldPersistSavedOrder(_:) reads.
@@ -1506,6 +1802,21 @@ nonisolated enum LayoutSolver {
         /// Must match applySavedLayout's cooldown, or a cycle skips the
         /// restore but takes the save and persists an unsettled bar (#958).
         var isWithinMoveCooldown = false
+
+        /// The live arrangement puts at least one identifier the saved order
+        /// already knows into a different section, and no successful apply has
+        /// resolved it. Saving then rewrites the remembered layout from a bar
+        /// Thaw never got to fix (a restarted app's item lands leftmost).
+        var hasUnappliedSectionMismatch = false
+
+        /// The most recent applySavedLayout attempt was blocked or skipped
+        /// while the arrangement still contradicted the saved order.
+        var blockedApplyWithDivergence = false
+
+        /// A section's live order contradicts the saved order's relative order
+        /// for identifiers both know, and nothing has resolved it. Saving then
+        /// bakes a drift (Stats' pie chart ahead of Token Monitor) into memory.
+        var hasUnresolvedOrderDrift = false
 
         /// Whether the menu bar is on a different display than it was on
         /// the cycle that produced the current cache.

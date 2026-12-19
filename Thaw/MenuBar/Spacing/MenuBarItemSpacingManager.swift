@@ -88,7 +88,7 @@ final class MenuBarItemSpacingManager {
         executable executableURL: URL,
         with arguments: [String]
     ) async throws {
-        let result: ExecutionResult<Void, DiscardedOutput, StringOutput<UTF8>>
+        let result: CollectedResult<DiscardedOutput, StringOutput<UTF8>>
         do {
             // Run by absolute path from Info.plist, never via PATH. command
             // only describes the invocation in logs.
@@ -109,9 +109,9 @@ final class MenuBarItemSpacingManager {
         guard result.terminationStatus.isSuccess else {
             let exitStatus: Int32 = switch result.terminationStatus {
             case let .exited(code): code
-            case let .signaled(code): code
+            case let .unhandledException(code): code
             }
-            let stderr = result.standardError.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stderr = (result.standardError ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             MenuBarItemSpacingManager.diagLog.error(
                 "\(command) \(arguments.joined(separator: " ")) exited with status \(exitStatus): \(stderr)"
             )

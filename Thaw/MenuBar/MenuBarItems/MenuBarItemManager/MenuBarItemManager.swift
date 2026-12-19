@@ -223,10 +223,12 @@ final class MenuBarItemManager {
     private var cancellables = Set<AnyCancellable>()
 
     /// Observes appState.navigationState.
+    @ObservationIgnored
     private var navigationStateObservationTask: Task<Void, Never>?
 
     /// Task observing the item group set, so editing a group re-applies the
     /// gathered order to the live menu bar.
+    @ObservationIgnored
     private var groupOrderObservationTask: Task<Void, Never>?
 
     /// A candidate menu window matched by the open-menu probe.
@@ -236,6 +238,7 @@ final class MenuBarItemManager {
     }
 
     /// Shared so concurrent smart-rehide callers don't each scan the bar.
+    @ObservationIgnored
     var menuOpenCheckTask: Task<[MenuWindowCandidate], Never>?
 
     /// The most recent open-menu probe result and its timestamp.
@@ -249,6 +252,44 @@ final class MenuBarItemManager {
     /// Whether the open-menu probe has run at least once. Windows already
     /// on screen at the first probe are grandfathered as persistent.
     var hasSeededMenuWindowProbe = false
+
+    /// Last probe that enumerated each candidate menu window.
+    ///
+    /// Bounds `menuWindowFirstSeen` by last sighting instead of by presence in
+    /// the current probe, so a window a probe skipped keeps its timer.
+    var menuWindowLastSeen: [CGWindowID: ContinuousClock.Instant] = [:]
+
+    /// How long a candidate keeps its first-seen stamp while un-enumerated.
+    static nonisolated let menuWindowFirstSeenRetention: Duration = .seconds(600)
+
+    /// First cycle that saw the live arrangement contradict the saved order.
+    ///
+    /// Cleared as soon as the contradiction is gone, so a resolved apply
+    /// restores normal saving.
+    var unappliedSectionMismatchSince: ContinuousClock.Instant?
+
+    /// Whether the most recent applySavedLayout attempt was blocked or skipped.
+    var lastSavedLayoutApplyWasBlocked = false
+
+    /// First cycle that saw a section's live order contradict the saved order.
+    var unappliedOrderDriftSince: ContinuousClock.Instant?
+
+    /// Sections revealed so a cross-section relocation could cross a parked
+    /// divider. Restored by restoreCollapsedSections().
+    var temporarilyRevealedSectionNames: [MenuBarSection.Name] = []
+
+    /// Re-entrancy lock for the reveal/move/restore cycle.
+    var isParkedDividerRelocationInProgress = false
+
+    /// Last reveal, so a failing relocation cannot loop.
+    var lastParkedDividerRelocationAt: ContinuousClock.Instant?
+
+    /// A Control Center item the enumeration knows about but that no display
+    /// shows right now: its widget window exists, the bar does not render it.
+    /// Persisting those filled visible with ten ghost entries.
+    static nonisolated func isUndisplayedControlCenterItem(_ item: MenuBarItem) -> Bool {
+        item.tag.namespace == .controlCenter && !item.isOnScreen
+    }
 
     /// How long a candidate menu window may stay on screen before it is
     /// reclassified as persistent furniture rather than an open menu.
@@ -268,14 +309,13 @@ final class MenuBarItemManager {
     /// apply rather than a profile reapply. Cleared after one use.
     var enforceConcealedSectionOrderOnNextSavedApply = false
 
-    @MainActor
     deinit {
-        rehideTimer?.invalidate()
-        rehideCancellable?.cancel()
-        cacheTickCancellable?.cancel()
         menuOpenCheckTask?.cancel()
         navigationStateObservationTask?.cancel()
         groupOrderObservationTask?.cancel()
+        MainActor.assumeIsolated {
+            rehideTimer?.invalidate()
+        }
     }
 
     /// Continuations waiting for a background cache cycle to complete,
@@ -431,6 +471,14 @@ final class MenuBarItemManager {
     /// First sighting of a divergence awaiting confirmation. See
     /// confirmedDivergence(divergedNow:pendingSince:now:staleness:).
     var pendingDivergenceObservedAt: ContinuousClock.Instant?
+
+    /// A validated manual edit wins over the next automatic order comparison.
+    var hasPendingOrderEdit: Bool {
+        guard let edit = pendingOrderEditAt else { return false }
+        return edit.duration(to: .now) < .seconds(10)
+    }
+
+    private var pendingOrderEditAt: ContinuousClock.Instant?
 
     /// When the last bulk apply left planned moves unenacted; nil when it
     /// finished. See unfinishedMoveBatchBlocksSave(observedAt:now:).
@@ -670,6 +718,22 @@ final class MenuBarItemManager {
     var hasNotchOverflowEjectedItems: Bool {
         !notchOverflowEjectedUIDs.isEmpty
     }
+
+    /// Visible-section items each notched display has swallowed, keyed by display.
+    ///
+    /// Refreshed on the cache tick by refreshNotchSwallowedVisibleItems().
+    /// Read-only by design: surfacing them in the Thaw Bar keeps the shared
+    /// menu bar order, and therefore every other display's icons, untouched.
+    var notchSwallowedVisibleItems = [CGDirectDisplayID: [MenuBarItem]]()
+
+    /// Whether the given display currently hides visible items behind its notch.
+    func hasNotchSwallowedVisibleItems(on displayID: CGDirectDisplayID) -> Bool {
+        !(notchSwallowedVisibleItems[displayID] ?? []).isEmpty
+    }
+
+    /// When refreshNotchSwallowedVisibleItems() last enumerated the notched
+    /// displays. Bounds the extra enumeration on a busy cache tick.
+    var lastNotchSwallowRefreshAt: Date?
 
     /// When the last continuous notch-overflow rebalance ejected items. Used
     /// only for the cooldown in rebalanceNotchOverflowIfNeeded(items:controlItems:).
@@ -1014,10 +1078,11 @@ final class MenuBarItemManager {
         }
 
         for section in MenuBarSection.Name.allCases {
-            let currentInSection = cache[section]
+            var currentInSection = cache[section]
                 .filter {
                     isPersistable($0) &&
                         !$0.isTransientControlCenterItem &&
+                        !Self.isUndisplayedControlCenterItem($0) &&
                         !$0.hasProvisionalIdentity &&
                         !pendingRehideTagIDs.contains($0.tag.tagIdentifier) &&
                         !ejectedStillInHidden.contains($0.uniqueIdentifier) &&
@@ -1026,6 +1091,19 @@ final class MenuBarItemManager {
                 .map(\.uniqueIdentifier)
 
             let oldSavedForSection = savedSectionOrder[sectionKey(for: section)] ?? []
+
+            if section == .alwaysHidden, !hasPendingOrderEdit {
+                // A new icon lands leftmost, inside always-hidden. Persisting it
+                // there ignores NewItemsSection and strands it: only a saved
+                // entry, a pinned profile bundle or the user's own move may
+                // put an identifier in this section.
+                let knownAlwaysHidden = Set(oldSavedForSection)
+                let pinned = activeProfileLayout?.pinnedAlwaysHidden ?? []
+                currentInSection = currentInSection.filter { identifier in
+                    knownAlwaysHidden.contains(identifier)
+                        || pinned.contains(identifier.split(separator: ":").first.map(String.init) ?? identifier)
+                }
+            }
 
             let identifiers = LayoutSolver.planSectionOrder(
                 currentInSection: currentInSection,
@@ -1054,6 +1132,7 @@ final class MenuBarItemManager {
             )
             return
         }
+        pendingOrderEditAt = nil
         let computedOrder = computeSectionOrder(from: cache)
         // Gathered here so everything downstream sees contiguous groups.
         let newOrder = gatheredSectionOrder(computedOrder)
@@ -1925,6 +2004,7 @@ final class MenuBarItemManager {
     func recordExternalMoveOperation() {
         lastMoveOperationTimestamp = .now
         lastUserMoveOperationTimestamp = .now
+        pendingOrderEditAt = lastUserMoveOperationTimestamp
         pendingDivergenceObservedAt = nil
         recordBulkApplyOutcome(unenactedMoveCount: 0, isCompletedApply: false)
     }

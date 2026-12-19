@@ -408,9 +408,31 @@ extension MenuBarItemManager {
         // Keeps saveSectionOrder from capturing intermediate positions.
         isRestoringItemOrder = true
         isRestoringItemOrderTimestamp = Date()
+
+        // A relocation that crosses a parked divider always fails, so reveal
+        // the sections it must cross and put the bar back on every exit path.
+        let currentSections = Dictionary(
+            uniqueKeysWithValues: MenuBarSection.Name.allCases.map { section in
+                (sectionKey(for: section), itemCache[section].map(\.uniqueIdentifier))
+            }
+        )
+        let contradicting = LayoutSolver.identifiersContradictingSavedOrder(
+            currentSections: currentSections,
+            savedOrder: sectionOrder
+        )
+        let needsAlwaysHiddenBoundary = contradicting.contains { identifier in
+            currentSections["alwaysHidden"]?.contains(identifier) == true
+        }
+        let revealedSections = contradicting.isEmpty
+            ? []
+            : await revealParkedDividersIfNeeded(needsAlwaysHiddenBoundary: needsAlwaysHiddenBoundary)
+
         defer {
             isRestoringItemOrder = false
             isRestoringItemOrderTimestamp = nil
+            if !revealedSections.isEmpty {
+                restoreCollapsedSections()
+            }
         }
 
         guard !itemOrder.isEmpty else {
@@ -465,7 +487,9 @@ extension MenuBarItemManager {
         }
 
         // A synthetic Cmd-drag would tear down an open menu (Wi-Fi picker, input methods).
-        let menuIsOpen = await isAnyMenuBarItemMenuOpen()
+        let menuIsOpen = await isAnyMenuBarItemMenuOpen(
+            excludingItemWindowIDs: Set(items.map(\.windowID))
+        )
         guard shouldBegin?() ?? true else {
             MenuBarItemManager.diagLog.info(
                 "applyProfileLayout: abandoning automatic apply superseded during its menu check"
@@ -1193,8 +1217,8 @@ extension MenuBarItemManager {
                                     to: dest,
                                     skipInputPause: true,
                                     options: .init(
-                                        shouldBegin: shouldBeginBatchMove,
-                                        didFinishWhileHoldingGate: didFinishBatchMove
+                                        shouldBegin: { shouldBeginBatchMove() },
+                                        didFinishWhileHoldingGate: { didFinishBatchMove() }
                                     )
                                 )
                                 movedCount += 1
@@ -1307,8 +1331,8 @@ extension MenuBarItemManager {
                             to: dest,
                             skipInputPause: true,
                             options: .init(
-                                shouldBegin: shouldBeginBatchMove,
-                                didFinishWhileHoldingGate: didFinishBatchMove
+                                shouldBegin: { shouldBeginBatchMove() },
+                                didFinishWhileHoldingGate: { didFinishBatchMove() }
                             )
                         )
                         movedCount += 1
@@ -1491,8 +1515,8 @@ extension MenuBarItemManager {
                         to: dest,
                         skipInputPause: true,
                         options: .init(
-                            shouldBegin: shouldBeginBatchMove,
-                            didFinishWhileHoldingGate: didFinishBatchMove
+                            shouldBegin: { shouldBeginBatchMove() },
+                            didFinishWhileHoldingGate: { didFinishBatchMove() }
                         )
                     )
                     movedCount += 1
@@ -1590,8 +1614,8 @@ extension MenuBarItemManager {
                                 to: .leftOfItem(ahItem),
                                 skipInputPause: true,
                                 options: .init(
-                                    shouldBegin: shouldBeginBatchMove,
-                                    didFinishWhileHoldingGate: didFinishBatchMove
+                                    shouldBegin: { shouldBeginBatchMove() },
+                                    didFinishWhileHoldingGate: { didFinishBatchMove() }
                                 )
                             )
                             movedCount += 1
@@ -1633,8 +1657,8 @@ extension MenuBarItemManager {
                                 to: .rightOfItem(ahItem),
                                 skipInputPause: true,
                                 options: .init(
-                                    shouldBegin: shouldBeginBatchMove,
-                                    didFinishWhileHoldingGate: didFinishBatchMove
+                                    shouldBegin: { shouldBeginBatchMove() },
+                                    didFinishWhileHoldingGate: { didFinishBatchMove() }
                                 )
                             )
                             movedCount += 1
@@ -1815,8 +1839,8 @@ extension MenuBarItemManager {
                     to: dest,
                     skipInputPause: true,
                     options: .init(
-                        shouldBegin: shouldBeginBatchMove,
-                        didFinishWhileHoldingGate: didFinishBatchMove
+                        shouldBegin: { shouldBeginBatchMove() },
+                        didFinishWhileHoldingGate: { didFinishBatchMove() }
                     )
                 )
                 movedCount += 1

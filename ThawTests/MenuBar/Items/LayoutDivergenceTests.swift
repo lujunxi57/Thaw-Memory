@@ -52,6 +52,18 @@ struct LayoutDivergenceTests {
         )
     }
 
+    @Test("A relaunch can change order without crossing a divider")
+    func returningItemOrder() {
+        let saved = ["cpu", "monitor", "sensors"]
+        #expect(LayoutSolver.hasOrderDrift(saved: saved, observed: ["monitor", "cpu", "sensors"]))
+        #expect(LayoutSolver.hasOrderDrift(saved: saved, observed: ["sensors", "monitor"]))
+        #expect(!LayoutSolver.hasOrderDrift(saved: saved, observed: saved))
+        #expect(!LayoutSolver.hasOrderDrift(saved: saved, observed: ["cpu", "new", "sensors"]))
+        #expect(!LayoutSolver.hasOrderDrift(saved: saved, observed: ["monitor", "cpu", "monitor"]))
+        #expect(!LayoutSolver.hasOrderDrift(saved: ["cpu", "cpu", "monitor"], observed: saved))
+        #expect(!LayoutSolver.hasOrderDrift(saved: [], observed: saved))
+    }
+
     @Test("A settled bar does not diverge")
     func settledBarDoesNotDiverge() {
         #expect(
