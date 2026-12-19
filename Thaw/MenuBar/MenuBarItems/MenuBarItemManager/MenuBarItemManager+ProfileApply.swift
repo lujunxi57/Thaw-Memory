@@ -802,18 +802,19 @@ extension MenuBarItemManager {
         //
         // Profile applies are exempt: filling an empty hidden section legitimately
         // starts from adjacent dividers.
+        let itemBounds = items.filter { !$0.isControlItem }.map(\.bounds)
         if case .savedOrder = source,
            !LayoutSolver.hiddenSectionHasRoom(
                hiddenControlItemMinX: controlItems.hidden.bounds.minX,
                alwaysHiddenControlItemMaxX: controlItems.alwaysHidden?.bounds.maxX,
                savedHiddenItemCount: itemOrder[sectionKey(for: .hidden)]?.count ?? 0,
                liveHiddenItemCount: LayoutSolver.liveHiddenItemCount(
-                   itemBounds: items.map(\.bounds),
+                   itemBounds: itemBounds,
                    hiddenControlItemMinX: controlItems.hidden.bounds.minX,
                    alwaysHiddenControlItemMaxX: controlItems.alwaysHidden?.bounds.maxX
                ),
                hasVisibleItemParkedOffBar: LayoutSolver.hasVisibleItemParkedOffBar(
-                   itemBounds: items.map(\.bounds),
+                   itemBounds: itemBounds,
                    hiddenControlItemMinX: controlItems.hidden.bounds.minX,
                    screenFrames: NSScreen.screens.map { CGDisplayBounds($0.displayID) }
                )

@@ -473,18 +473,19 @@ extension MenuBarItemManager {
 
         // Refuse what the save path refuses. Collapsed dividers misread hidden as
         // visible, and the drags would then let the damage be saved (#868).
+        let itemBounds = items.filter { !$0.isControlItem }.map(\.bounds)
         let hiddenSectionHasRoom = LayoutSolver.hiddenSectionHasRoom(
             hiddenControlItemMinX: controlItems.hidden.bounds.minX,
             alwaysHiddenControlItemMaxX: controlItems.alwaysHidden?.bounds.maxX,
             savedHiddenItemCount: effectiveSavedOrder[sectionKey(for: .hidden)]?.count ?? 0,
             // From the items passed in; no recache has run yet.
             liveHiddenItemCount: LayoutSolver.liveHiddenItemCount(
-                itemBounds: items.map(\.bounds),
+                itemBounds: itemBounds,
                 hiddenControlItemMinX: controlItems.hidden.bounds.minX,
                 alwaysHiddenControlItemMaxX: controlItems.alwaysHidden?.bounds.maxX
             ),
             hasVisibleItemParkedOffBar: LayoutSolver.hasVisibleItemParkedOffBar(
-                itemBounds: items.map(\.bounds),
+                itemBounds: itemBounds,
                 hiddenControlItemMinX: controlItems.hidden.bounds.minX,
                 screenFrames: NSScreen.screens.map { CGDisplayBounds($0.displayID) }
             )

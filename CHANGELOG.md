@@ -33,6 +33,7 @@ the items under New and Fixed.
 
 - Restore the relative order of known icons when a relaunched app returns to the wrong position within its section.
 - Protect saved layouts from transient cross-section moves and recover off-screen section dividers when restoring order.
+- Remember validated moves into Always Hidden, including after quitting and reopening Thaw.
 - On macOS 15, click a notch-obscured item to open its menu from a visible slot, then return it to its original position when the menu closes.
 - Include the full Thaw app icon in builds made with Xcode 16.3.
 

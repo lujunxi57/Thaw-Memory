@@ -192,6 +192,7 @@ extension MenuBarItemManager {
         }
 
         let hasPendingDivergence = pendingDivergenceObservedAt != nil
+        let hasPendingUserEdit = hasPendingOrderEdit
 
         // A known identifier sitting in a different section than the saved
         // order is a bar Thaw has not re-homed yet: a restarted app's item
@@ -216,7 +217,7 @@ extension MenuBarItemManager {
             mismatchFirstSeenAt: unappliedSectionMismatchSince,
             now: .now,
             lastApplyWasBlocked: lastSavedLayoutApplyWasBlocked,
-            hasPendingUserEdit: hasPendingOrderEdit
+            hasPendingUserEdit: hasPendingUserEdit
         )
         let hasRelativeOrderDrift = LayoutSolver.hasRelativeOrderDrift(
             currentSections: currentSections,
@@ -232,7 +233,7 @@ extension MenuBarItemManager {
             firstSeenAt: unappliedOrderDriftSince,
             now: .now,
             lastApplyWasBlocked: lastSavedLayoutApplyWasBlocked,
-            hasPendingUserEdit: hasPendingOrderEdit
+            hasPendingUserEdit: hasPendingUserEdit
         )
         if hasUnresolvedOrderDrift {
             MenuBarItemManager.diagLog.warning(
@@ -284,7 +285,7 @@ extension MenuBarItemManager {
                    hasUnfinishedMoveBatch: hasUnfinishedMoveBatch,
                    isWithinMoveCooldown: isWithinMoveCooldown,
                    hasUnappliedSectionMismatch: hasUnappliedSectionMismatch,
-                   blockedApplyWithDivergence: lastSavedLayoutApplyWasBlocked
+                   blockedApplyWithDivergence: !hasPendingUserEdit && lastSavedLayoutApplyWasBlocked
                        && !contradictingIdentifiers.isEmpty,
                    hasUnresolvedOrderDrift: hasUnresolvedOrderDrift,
                    menuBarDisplayChanged: menuBarDisplayChanged

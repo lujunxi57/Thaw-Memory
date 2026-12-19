@@ -292,6 +292,73 @@ struct SectionGeometryApplyGateTests {
     /// Absent from the current bar: the app-quit signal that advances the change gate immediately.
     private static let departedWindowID: CGWindowID = 999_999
 
+    @Test("A parked divider does not make an empty hidden section look collapsed")
+    func parkedDividerDoesNotBlockApply() async throws {
+        try await withScratchDefaults { _ in
+            let item = MenuBarItem.fixture(
+                tag: .appItem(bundleID: "com.example.app", title: "Item"),
+                windowID: 500,
+                bounds: CGRect(x: 500, y: 0, width: 24, height: 22)
+            )
+            let manager = makeManager(savingAllOf: [item])
+            let dividers = MenuBarItemManager.ControlItemPair.fixture(
+                hiddenAt: CGRect(x: -5743, y: 0, width: 10, height: 22),
+                alwaysHiddenAt: CGRect(x: -5753, y: 0, width: 10, height: 22)
+            )
+
+            let didApply = await manager.applySavedLayout(
+                items: [item, dividers.hidden],
+                previousCycle: .init(windowIDs: [Self.departedWindowID]),
+                controlItems: dividers
+            )
+
+            #expect(didApply)
+        }
+    }
+
+    @Test("A validated move replaces the saved hidden slot with an always-hidden slot")
+    func validatedMovePersistsAlwaysHiddenMembership() async throws {
+        try await withScratchDefaults { store in
+            let item = MenuBarItem.fixture(
+                tag: .appItem(bundleID: "com.example.app", title: "Item"),
+                windowID: 500,
+                bounds: CGRect(x: -6040, y: 0, width: 24, height: 22)
+            )
+            let manager = makeManager(savingAllOf: [item])
+            let dividers = MenuBarItemManager.ControlItemPair.fixture(
+                hiddenAt: CGRect(x: -5743, y: 0, width: 10, height: 22),
+                alwaysHiddenAt: CGRect(x: -6000, y: 0, width: 10, height: 22)
+            )
+            manager.lastSavedLayoutApplyWasBlocked = true
+
+            await manager.uncheckedCacheItems(
+                items: [item],
+                controlItems: dividers,
+                displayID: nil,
+                suppressAutomaticMoves: true,
+                suppressSavedOrderPersistence: false,
+                forcePersistSavedOrder: false,
+                snapshotIsCurrent: { true }
+            )
+            #expect(manager.savedSectionOrder["hidden"] == [item.uniqueIdentifier])
+
+            manager.recordExternalMoveOperation()
+            await manager.uncheckedCacheItems(
+                items: [item],
+                controlItems: dividers,
+                displayID: nil,
+                suppressAutomaticMoves: true,
+                suppressSavedOrderPersistence: false,
+                forcePersistSavedOrder: true,
+                snapshotIsCurrent: { true }
+            )
+
+            let persisted = store.dictionary(forKey: MenuBarItemManager.LayoutStateKey.savedSectionOrder) as? [String: [String]]
+            #expect(persisted?["alwaysHidden"] == [item.uniqueIdentifier])
+            #expect(persisted?["hidden"]?.contains(item.uniqueIdentifier) != true)
+        }
+    }
+
     /// The only return true in applySavedLayout follows the applyProfileLayout
     /// dispatch, so false means the apply was never entered.
     @Test("Collapsed dividers stop the apply before it dispatches", .timeLimit(.minutes(1)))

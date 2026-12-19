@@ -1132,8 +1132,9 @@ final class MenuBarItemManager {
             )
             return
         }
-        pendingOrderEditAt = nil
         let computedOrder = computeSectionOrder(from: cache)
+        // Keep the validated edit active until the always-hidden membership has been computed.
+        pendingOrderEditAt = nil
         // Gathered here so everything downstream sees contiguous groups.
         let newOrder = gatheredSectionOrder(computedOrder)
         guard newOrder != savedSectionOrder else { return }
