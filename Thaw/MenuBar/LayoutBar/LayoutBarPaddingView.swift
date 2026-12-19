@@ -652,6 +652,7 @@ final class LayoutBarPaddingView: NSView {
             await Self.finishEditorDropReveal(revealedSections, revealID: revealID)
             guard isCurrentStabilization(generation) else { return }
             let didRefresh = await appState.itemManager.refreshCacheAfterLayoutEditorMove(
+                timeout: didValidateUserMove ? .seconds(30) : .seconds(1),
                 forcePersistSavedOrder: didValidateUserMove
             )
             guard isCurrentStabilization(generation) else { return }

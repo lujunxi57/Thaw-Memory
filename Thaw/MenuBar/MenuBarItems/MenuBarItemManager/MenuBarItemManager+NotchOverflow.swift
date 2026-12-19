@@ -175,7 +175,7 @@ extension MenuBarItemManager {
         sectionItems: [MenuBarItem],
         swallowed: [MenuBarItem]
     ) -> [MenuBarItem] {
-        guard section != .alwaysHidden else { return sectionItems }
+        guard section.includesSwallowedItemsInThawBar else { return sectionItems }
         guard !swallowed.isEmpty else { return sectionItems }
         guard section != .visible else { return swallowed }
 

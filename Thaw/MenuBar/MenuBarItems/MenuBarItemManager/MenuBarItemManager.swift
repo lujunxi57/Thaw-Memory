@@ -241,8 +241,8 @@ final class MenuBarItemManager {
     @ObservationIgnored
     var menuOpenCheckTask: Task<[MenuWindowCandidate], Never>?
 
-    /// The most recent open-menu probe result and its timestamp.
-    var menuOpenCheckCachedResult: Bool?
+    /// The latest probe snapshot, before applying each caller's exclusions.
+    var menuOpenCheckCachedCandidates: [MenuWindowCandidate]?
     var menuOpenCheckCachedAt: ContinuousClock.Instant?
 
     /// A window on screen past menuWindowPersistenceThreshold is furniture

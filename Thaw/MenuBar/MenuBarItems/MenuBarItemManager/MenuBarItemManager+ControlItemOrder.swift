@@ -610,15 +610,14 @@ extension MenuBarItemManager {
 
         if let cachedAt = menuOpenCheckCachedAt,
            cachedAt.duration(to: .now) <= cacheFreshness,
-           let cachedResult = menuOpenCheckCachedResult
+           let cachedCandidates = menuOpenCheckCachedCandidates
         {
-            MenuBarItemManager.diagLog.debug("Menu open check: using cached result \(cachedResult)")
-            return cachedResult
+            return applyMenuWindowPersistenceFilter(to: cachedCandidates, excluding: excludingItemWindowIDs)
         }
 
         if let existingTask = menuOpenCheckTask {
             MenuBarItemManager.diagLog.debug("Menu open check: joining in-flight probe")
-            return await applyMenuWindowPersistenceFilter(to: existingTask.value)
+            return await applyMenuWindowPersistenceFilter(to: existingTask.value, excluding: excludingItemWindowIDs)
         }
 
         let cachedItems = itemCache.managedItems.filter(\.isOnScreen)
@@ -629,8 +628,18 @@ extension MenuBarItemManager {
         // display; the cache and the caller's snapshot only know the active
         // menu bar display's, which left the other screens' copies looking
         // like freshly opened menus.
+        // A layout-editor popover and its click-through anchor can have menu window levels.
+        // Leave actual NSMenus and other applications' windows eligible for the probe.
+        let nonMenuWindows = NSApp.windows.compactMap { window -> CGWindowID? in
+            guard window.ignoresMouseEvents else { return nil }
+            return CGWindowID(exactly: window.windowNumber)
+        }
+        var editorWindowIDs = Set(nonMenuWindows)
+        if let editorWindowID = appState?.menuBarManager.layoutEditorPanel.windowID {
+            editorWindowIDs.insert(editorWindowID)
+        }
         let knownItemWindowIDs = Self.menuOpenExclusionSet(
-            callerWindowIDs: excludingItemWindowIDs,
+            callerWindowIDs: editorWindowIDs,
             cachedWindowIDs: Set(itemCache.managedItems.map(\.windowID)),
             menuBarWindowIDs: Bridging.getMenuBarWindowList(option: .itemsOnly)
         )
@@ -741,14 +750,12 @@ extension MenuBarItemManager {
         }
 
         menuOpenCheckTask = task
-        let matchedWindowIDs = await task.value
+        let matchedWindows = await task.value
         menuOpenCheckTask = nil
-        let result = applyMenuWindowPersistenceFilter(to: matchedWindowIDs)
-        // Cache negatives too: bulk moves call this once per move, and "no menu
-        // open" is the common, expensive case.
-        menuOpenCheckCachedResult = result
+        // Share the scan without sharing a result computed for a different move's exclusions.
+        menuOpenCheckCachedCandidates = matchedWindows
         menuOpenCheckCachedAt = .now
-        return result
+        return applyMenuWindowPersistenceFilter(to: matchedWindows, excluding: excludingItemWindowIDs)
     }
 
     /// The windows the open-menu probe must never treat as a menu.
@@ -762,7 +769,10 @@ extension MenuBarItemManager {
 
     /// Updates first-seen tracking and returns whether any candidate is fresh
     /// enough, or under the pointer, to be a real open menu.
-    private func applyMenuWindowPersistenceFilter(to candidates: [MenuWindowCandidate]) -> Bool {
+    private func applyMenuWindowPersistenceFilter(
+        to candidates: [MenuWindowCandidate],
+        excluding excludedWindowIDs: Set<CGWindowID>
+    ) -> Bool {
         // Bound the map by last sighting, never by "was it enumerated this
         // time": a probe that skips a display's items must not restart those
         // windows' 30 s freshness timer, or every automatic move stays blocked.
@@ -784,7 +794,8 @@ extension MenuBarItemManager {
             now: now,
             isFirstProbe: !hasSeededMenuWindowProbe,
             threshold: MenuBarItemManager.menuWindowPersistenceThreshold,
-            displayBounds: NSScreen.screens.map { CGDisplayBounds($0.displayID) }
+            displayBounds: NSScreen.screens.map { CGDisplayBounds($0.displayID) },
+            excludedWindowIDs: excludedWindowIDs
         )
         menuWindowFirstSeen = outcome.updatedFirstSeen
         hasSeededMenuWindowProbe = true

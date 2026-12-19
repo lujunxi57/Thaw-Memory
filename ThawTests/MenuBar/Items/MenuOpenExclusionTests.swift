@@ -62,4 +62,17 @@ struct MenuOpenExclusionTests {
         )
         #expect(!outcome.isMenuOpen)
     }
+
+    @Test("A shared menu scan respects each move's own exclusions")
+    @MainActor
+    func cachedScanKeepsExclusionsLocalToTheCaller() async {
+        let manager = MenuBarItemManager()
+        manager.menuOpenCheckCachedCandidates = [
+            .init(windowID: 60, bounds: CGRect(x: 40, y: 80, width: 160, height: 220)),
+        ]
+        manager.menuOpenCheckCachedAt = .now
+
+        #expect(!(await manager.isAnyMenuBarItemMenuOpen(excludingItemWindowIDs: [60])))
+        #expect(await manager.isAnyMenuBarItemMenuOpen(excludingItemWindowIDs: [61]))
+    }
 }

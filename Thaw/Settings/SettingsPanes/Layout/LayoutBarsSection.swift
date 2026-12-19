@@ -30,6 +30,13 @@ struct LayoutBarsSection: View {
         itemManager.areControlItemsMissing
     }
 
+    private var concealedPreviewItems: [[MenuBarItemTag]]? {
+        guard !appState.settings.advanced.alwaysUseAppIconForMenuBarItems else { return nil }
+        return [MenuBarSection.Name.hidden, .alwaysHidden].map { section in
+            itemManager.itemCache.managedItems(for: section).map(\.tag)
+        }
+    }
+
     var body: some View {
         IceSection {
             if let editingDisplayName {
@@ -57,6 +64,28 @@ struct LayoutBarsSection: View {
                 .publisher(for: NSWorkspace.didActivateApplicationNotification)
         ) { _ in
             displayTitleRefreshToken &+= 1
+        }
+        .task(id: concealedPreviewItems) {
+            await captureMissingConcealedPreviews()
+        }
+    }
+
+    /// The editor can have a warm item cache before it has any offscreen images.
+    private func captureMissingConcealedPreviews() async {
+        guard concealedPreviewItems != nil,
+              appState.hasPermission(.screenRecording),
+              let displayID = itemManager.itemCache.displayID
+                  ?? (NSScreen.screenWithActiveMenuBar ?? NSScreen.main)?.displayID
+        else { return }
+
+        for section in [MenuBarSection.Name.hidden, .alwaysHidden] {
+            guard !Task.isCancelled else { return }
+            let hasMissingPreview = itemManager.itemCache.managedItems(for: section).contains {
+                !$0.isControlItem && appState.imageCache.image(for: $0.tag) == nil
+            }
+            if hasMissingPreview {
+                await appState.imageCache.recaptureSection(section, preferredDisplayID: displayID)
+            }
         }
     }
 

@@ -5,84 +5,79 @@
 //  Copyright (Thaw) © 2026 Toni Förster
 //  Licensed under the GNU GPLv3
 
-import SwiftUI
+import CoreGraphics
 import Testing
 @testable import Thaw
 
 @MainActor
 @Suite("Thaw Bar first icon row")
 struct ThawBarOpeningCaptureTests {
-    private func item(_ id: CGWindowID) -> MenuBarItem {
-        let name = String(id)
-        return MenuBarItem(
-            tag: MenuBarItemTag(namespace: .string("test.app"), title: name, windowID: id),
-            windowID: id, ownerPID: 1, sourcePID: nil,
-            bounds: .zero, title: name, isOnScreen: false
+    private let items = [CGWindowID(1), CGWindowID(2)].map { id in
+        MenuBarItem.fixture(
+            tag: .appItem(bundleID: "test.app", title: String(id), windowID: id),
+            windowID: id
         )
     }
 
-    /// Red stands in for the full-color app icon. Captures use their original pixels.
-    private func pixels(
-        _ opening: ThawBarOpeningCapture, cache: MenuBarItemImageCache, dark: Bool,
-        prefersAppIcons: Bool = false, canCapture: Bool = true
-    ) throws -> Data {
-        let items = [item(1), item(2)]
-        let view = opening.row(for: items, cache: cache, prefersAppIcons: prefersAppIcons, canCapture: canCapture) {
-            HStack {
-                ForEach(items, id: \.windowID) { item in
-                    let capture = cache.image(for: item.tag)
-                    if MenuBarItemIconFallback.shouldUseAppIcon(
-                        for: item,
-                        hasCapture: capture != nil,
-                        prefersAppIcon: prefersAppIcons
-                    ) {
-                        Color.red.frame(width: 8, height: 8)
-                    } else if let capture {
-                        Image(decorative: capture.cgImage, scale: 1)
-                    }
-                }
-            }
-        }
-        .frame(width: 200, height: 32)
-        .background(dark ? Color.black : Color.white)
-        .environment(\.colorScheme, dark ? .dark : .light)
-        let image = try #require(ImageRenderer(content: view).cgImage)
-        return try #require(image.dataProvider?.data) as Data
+    private func waits(
+        _ opening: ThawBarOpeningCapture,
+        cache: MenuBarItemImageCache,
+        section: MenuBarSection.Name = .hidden,
+        prefersAppIcons: Bool = false,
+        canCapture: Bool = true
+    ) -> Bool {
+        opening.shouldWaitForCaptures(
+            for: items,
+            in: section,
+            cache: cache,
+            prefersAppIcons: prefersAppIcons,
+            canCapture: canCapture
+        )
     }
 
-    @Test("Cold and partial openings reach the same glyph pixels as warm and repeated openings", arguments: [false, true])
-    func firstRow(dark: Bool) throws {
+    @Test("Always Hidden shows its item row while previews are pending")
+    func alwaysHiddenDoesNotBlockTheRow() {
         let cache = MenuBarItemImageCache()
         let opening = ThawBarOpeningCapture()
-        let fallback = try pixels(opening, cache: cache, dark: dark, canCapture: false)
-        let loading = try pixels(opening, cache: cache, dark: dark)
-        #expect(loading != fallback)
-        let glyph = try #require(ImageRenderer(content: (dark ? Color.white : .black).frame(width: 8, height: 8)).cgImage)
+
+        #expect(!waits(opening, cache: cache, section: .alwaysHidden))
+        #expect(waits(opening, cache: cache))
+    }
+
+    @Test("Cold and partial openings wait, and warm and repeated openings show their captures")
+    func firstRow() throws {
+        let cache = MenuBarItemImageCache()
+        let opening = ThawBarOpeningCapture()
+        let context = try #require(CGContext(
+            data: nil,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let glyph = try #require(context.makeImage())
         let capture = MenuBarItemImageCache.CapturedImage(cgImage: glyph, scale: 1)
-        cache.images[item(1).tag] = capture
-        #expect(try pixels(opening, cache: cache, dark: dark) == loading)
-        cache.images[item(2).tag] = capture
-        let firstGlyphs = try pixels(opening, cache: cache, dark: dark)
-        #expect(firstGlyphs != loading)
-        #expect(firstGlyphs != fallback)
-        opening.isPending = false
-        #expect(try pixels(opening, cache: cache, dark: dark) == firstGlyphs)
-        #expect(try pixels(ThawBarOpeningCapture(), cache: cache, dark: dark) == firstGlyphs)
-        // An unavailable app icon leaves its capture in place even when app icons are preferred.
-        #expect(try pixels(opening, cache: cache, dark: dark, prefersAppIcons: true) == firstGlyphs)
+
+        #expect(waits(opening, cache: cache))
+        cache.images[items[0].tag] = capture
+        #expect(waits(opening, cache: cache))
+        cache.images[items[1].tag] = capture
+        #expect(!waits(opening, cache: cache))
+        #expect(!waits(ThawBarOpeningCapture(), cache: cache))
     }
 
     @Test("Capture failure releases fallback only for its own presentation")
-    func fallbackAfterAttempt() throws {
+    func fallbackAfterAttempt() {
         let cache = MenuBarItemImageCache()
         let old = ThawBarOpeningCapture()
         let next = ThawBarOpeningCapture()
-        let pending = try pixels(next, cache: cache, dark: false)
+
         old.isPending = false
-        let fallback = try pixels(old, cache: cache, dark: false)
-        #expect(fallback != pending)
-        #expect(try pixels(next, cache: cache, dark: false) == pending)
-        #expect(try pixels(next, cache: cache, dark: false, canCapture: false) == fallback)
-        #expect(try pixels(next, cache: cache, dark: false, prefersAppIcons: true) == fallback)
+        #expect(!waits(old, cache: cache))
+        #expect(waits(next, cache: cache))
+        #expect(!waits(next, cache: cache, canCapture: false))
+        #expect(!waits(next, cache: cache, prefersAppIcons: true))
     }
 }

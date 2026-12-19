@@ -42,6 +42,10 @@ nonisolated extension MenuBarSection {
             case .alwaysHidden: LocalizedStringKey("Always-Hidden")
             }
         }
+
+        var includesSwallowedItemsInThawBar: Bool {
+            self != .alwaysHidden
+        }
     }
 
     /// Whether notch overflow forces the Thaw Bar even though the display's own

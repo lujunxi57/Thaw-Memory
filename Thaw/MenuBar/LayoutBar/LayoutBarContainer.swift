@@ -44,6 +44,9 @@ final class LayoutBarContainer: NSView {
             }
             let items = appState.itemManager.itemCache.managedItems(for: section)
             setArrangedViews(items: items)
+            for view in arrangedViews {
+                (view as? LayoutBarItemView)?.refreshCachedPreview()
+            }
         }
     }
 

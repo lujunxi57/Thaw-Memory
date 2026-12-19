@@ -22,6 +22,14 @@ Anything else goes before the first section, or in its own section after
 these four. The website shows each section's name beside its list, and counts
 the items under New and Fixed.
 
+## [2.2.0-rc-macos15.2] - 2026-12-20
+
+### Fixed
+
+- Capture real menu bar previews for concealed items when the layout editor opens.
+- Keep the layout editor's own windows from blocking successive menu bar drags.
+- Show Always Hidden items without waiting for unrelated notch overflow previews.
+
 ## [2.2.0-rc-macos15.1] - 2026-12-19
 
 ### New

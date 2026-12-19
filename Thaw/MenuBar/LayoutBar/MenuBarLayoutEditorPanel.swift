@@ -27,6 +27,11 @@ final class MenuBarLayoutEditorPanel: NSObject, NSPopoverDelegate {
         popover?.isShown == true
     }
 
+    var windowID: CGWindowID? {
+        guard let window = popover?.contentViewController?.view.window else { return nil }
+        return CGWindowID(exactly: window.windowNumber)
+    }
+
     /// Anchors the popover to the top of the screen.
     private let anchorWindow = PopoverAnchorWindow()
 

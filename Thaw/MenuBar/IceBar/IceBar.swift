@@ -225,11 +225,15 @@ final class IceBarPanel: NSPanel {
             section: section
         )
 
+        let showsSwallowedItems = section.includesSwallowedItemsInThawBar
+        let initialSwallowed = showsSwallowedItems
+            ? appState.itemManager.notchSwallowedVisibleItems[screen.displayID] ?? []
+            : []
+
         // Items this screen's notch swallowed have no window here, so they can
         // never be captured on it. Restore their icons from whichever display
         // still renders them instead of letting the Thaw Bar paint blanks.
-        let swallowedTags = (appState.itemManager.notchSwallowedVisibleItems[screen.displayID] ?? [])
-            .map(\.tag)
+        let swallowedTags = initialSwallowed.map(\.tag)
         if !swallowedTags.isEmpty {
             let restored = appState.imageCache.restoreSwallowedItemImages(
                 swallowedTags,
@@ -284,11 +288,11 @@ final class IceBarPanel: NSPanel {
             guard let appState else { return }
 
             await colorManager?.refresh(with: panelFrame, screen: screen)
+            guard !Task.isCancelled else { return }
 
             // Swallowed items render on another already-settled display, so
             // recapture them immediately without waiting for this display's
             // 500 ms control-item settle delay.
-            let initialSwallowed = appState.itemManager.notchSwallowedVisibleItems[targetDisplayID] ?? []
             if !initialSwallowed.isEmpty {
                 let recaptured = await appState.imageCache.recaptureSwallowedItemImages(
                     initialSwallowed,
@@ -310,13 +314,15 @@ final class IceBarPanel: NSPanel {
             guard !Task.isCancelled else { return }
             await appState.itemManager.cacheItemsIfNeeded()
             guard !Task.isCancelled else { return }
-            await appState.itemManager.refreshNotchSwallowedVisibleItems()
-            guard !Task.isCancelled else { return }
+            if showsSwallowedItems {
+                await appState.itemManager.refreshNotchSwallowedVisibleItems()
+                guard !Task.isCancelled else { return }
+            }
             await appState.imageCache.recaptureSection(
                 section,
                 preferredDisplayID: targetDisplayID
             )
-            guard !Task.isCancelled else { return }
+            guard showsSwallowedItems, !Task.isCancelled else { return }
 
             let refreshedSwallowed = appState.itemManager.notchSwallowedVisibleItems[targetDisplayID] ?? []
             if !refreshedSwallowed.isEmpty,
@@ -650,6 +656,7 @@ private struct IceBarContentView: View {
     private var content: some View {
         openingCapture.row(
             for: items,
+            in: section,
             cache: imageCache,
             prefersAppIcons: prefersAppIcon,
             canCapture: appState.hasPermission(.screenRecording)
@@ -935,11 +942,16 @@ private struct IceBarItemView: View {
             hasCapture: capturedImage != nil,
             prefersAppIcon: prefersAppIcon
         )
+        let needsPreview = section == .alwaysHidden && capturedImage == nil && !prefersAppIcon
         // Trim the transparent padding a notched display's capture carries,
         // so the bar stays as compact as the icons it shows.
-        let image = usesAppIcon
-            ? MenuBarItemIconFallback.image(for: item)
-            : (imageCache.compactImage(for: item.tag) ?? capturedImage?.nsImage)
+        let image: NSImage? = if needsPreview {
+            NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: item.displayName)
+        } else if usesAppIcon {
+            MenuBarItemIconFallback.image(for: item)
+        } else {
+            imageCache.compactImage(for: item.tag) ?? capturedImage?.nsImage
+        }
         if let image {
             let size = targetSize(for: image, usesAppIcon: usesAppIcon)
             Image(nsImage: image)

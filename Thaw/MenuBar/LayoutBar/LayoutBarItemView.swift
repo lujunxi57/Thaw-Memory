@@ -86,6 +86,15 @@ final class LayoutBarItemView: LayoutBarArrangedView {
         appState?.settings.advanced.alwaysUseAppIconForMenuBarItems ?? false
     }
 
+    private var requiresMenuBarPreview: Bool {
+        (superview as? LayoutBarContainer)?.section == .alwaysHidden && !prefersAppIcon
+    }
+
+    private lazy var menuBarPlaceholderImage = NSImage(
+        systemSymbolName: "menubar.rectangle",
+        accessibilityDescription: item.displayName
+    )
+
     /// Whether this view draws the app icon rather than the captured glyph.
     private var usesAppIcon: Bool {
         MenuBarItemIconFallback.shouldUseAppIcon(
@@ -251,15 +260,13 @@ final class LayoutBarItemView: LayoutBarArrangedView {
         if let appState {
             let tag = item.tag
             imageObservationTask = Task { @MainActor [weak self, weak appState] in
-                var previous: MenuBarItemImageCache.CapturedImage?
-                let changes = observedValues { appState?.imageCache.images[tag] ?? nil }
+                let changes = observedValues {
+                    guard let appState else { return nil as MenuBarItemImageCache.CapturedImage? }
+                    return MenuBarItemImageCache.image(for: tag, in: appState.imageCache.images)
+                }
                 for await image in changes {
                     guard let self else { return }
-                    guard !MenuBarItemImageCache.CapturedImage.isVisuallyEqual(previous, image) else { continue }
-                    // Only when applied, or a republished copy dedupes and
-                    // strands the stale thumbnail.
-                    guard self.updateCachedImageIfAllowed(image) else { continue }
-                    previous = image
+                    self.updateCachedImageIfAllowed(image)
                 }
             }
 
@@ -512,8 +519,16 @@ final class LayoutBarItemView: LayoutBarArrangedView {
         ) else {
             return false
         }
-        cachedImage = image
+        if !MenuBarItemImageCache.CapturedImage.isVisuallyEqual(cachedImage, image) {
+            cachedImage = image
+        }
         return true
+    }
+
+    /// A capture arriving during a drag may have been skipped while the row was frozen.
+    func refreshCachedPreview() {
+        guard let appState else { return }
+        updateCachedImageIfAllowed(appState.imageCache.image(for: item.tag))
     }
 
     private func preferredSize(for image: MenuBarItemImageCache.CapturedImage?) -> CGSize {
@@ -608,11 +623,11 @@ final class LayoutBarItemView: LayoutBarArrangedView {
         backgroundPath.lineWidth = 1
         backgroundPath.stroke()
 
-        guard var placeholderImage else {
+        guard var placeholderImage = requiresMenuBarPreview ? menuBarPlaceholderImage : placeholderImage else {
             return
         }
 
-        if !placeholderResolvedFromApp,
+        if !requiresMenuBarPreview, !placeholderResolvedFromApp,
            let icon = Self.resolvedAppIcon(for: item)
         {
             self.placeholderImage = icon
