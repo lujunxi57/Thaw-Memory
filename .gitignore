@@ -21,3 +21,9 @@ plans/
 # Local badge mockups
 .tmp-badge-preview/
 default.profraw
+
+/backups/
+/DELIVERY.md
+/dist/
+*.dmg
+*.xcresult/

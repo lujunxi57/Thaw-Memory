@@ -22,6 +22,20 @@ Anything else goes before the first section, or in its own section after
 these four. The website shows each section's name beside its list, and counts
 the items under New and Fixed.
 
+## [2.2.0-rc-macos15.1] - 2026-12-19
+
+### New
+
+- Enable adaptive presentation in Layout to reveal items inline when they fit and use the Thaw Bar otherwise, without hiding application menus.
+- On notched MacBooks, reveal hidden and notch-obscured items together in a compact Thaw Bar with native-resolution icons. Always Hidden opens separately.
+
+### Fixed
+
+- Restore the relative order of known icons when a relaunched app returns to the wrong position within its section.
+- Protect saved layouts from transient cross-section moves and recover off-screen section dividers when restoring order.
+- On macOS 15, click a notch-obscured item to open its menu from a visible slot, then return it to its original position when the menu closes.
+- Include the full Thaw app icon in builds made with Xcode 16.3.
+
 ## [2.2.0-rc] - 2026-12-05
 
 **macOS 15 and 26 · Build 66**
