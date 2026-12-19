@@ -4,7 +4,7 @@
 
 专为 **macOS 15 Sequoia** 优化的开源菜单栏管理器。基于 [Thaw 2.2.0-rc（c01fd99）](https://github.com/thaw-app/Thaw/commit/c01fd99)，适配 Apple Silicon、外接显示器和 MacBook 刘海屏。
 
-**[下载 DMG](https://github.com/lujunxi57/Thaw-Junxi/releases)** · [从源码构建](#从源码构建) · [GPL-3.0](LICENSE)
+**[下载 DMG](https://github.com/lujunxi57/Thaw-Memory/releases)** · [从源码构建](#从源码构建) · [GPL-3.0](LICENSE)
 
 ## 重启应用，图标回到原位
 
@@ -30,7 +30,7 @@
 
 ## 安装
 
-1. 在本仓库的 [GitHub Releases](https://github.com/lujunxi57/Thaw-Junxi/releases) 下载 Apple Silicon `.dmg`，把 **Thaw.app** 拖入「应用程序」。
+1. 在本仓库的 [GitHub Releases](https://github.com/lujunxi57/Thaw-Memory/releases) 下载 Apple Silicon `.dmg`，把 **Thaw.app** 拖入「应用程序」。
 2. 此安装包使用本地 Ad-hoc 签名。首次打开前，在终端运行以下命令。
    ```bash
    xattr -cr /Applications/Thaw.app
